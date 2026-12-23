@@ -16,7 +16,7 @@ import numpy as np
 LIGHTS = ("moon", "lamp", "fridge", "ring")
 SMALL = ("lever", "water", "fuse", "knob")
 DOOR_COLUMNS = 7
-QUALITY = dict(moon=80, lamp=84, ring=74, fridge=70, match=62, door_moon=66, door_lamp=74, door_fridge=68, small_moon=76, small_lamp=80, small_fridge=72, small_ring=70)
+QUALITY = dict(moon=90, lamp=90, ring=84, fridge=80, match=74, door_moon=78, door_lamp=82, door_fridge=78, small_moon=88, small_lamp=88, small_fridge=82, small_ring=82)
 
 source, dest = sys.argv[sys.argv.index("--") + 1 :][:2]
 
@@ -113,11 +113,11 @@ def main():
     # How each light falls on the places where something is drawn live, and on the room as a whole.
     whole = dict(moon=base["moon"], lamp=base["lamp"], ring=base["ring"], fridge=base["fridge_3"], match=base["match"])
 
-    def mean(image, box):
+    def strong(image, box):
         h, w = image.shape[:2]
         return [float(v) for v in np.percentile(image[round(box[1] * h) : round(box[3] * h) + 1, round(box[0] * w) : round(box[2] * w) + 1].reshape(-1, 3), 80, 0)]
 
-    layout["lit"] = {place: {light: mean(image, places[box]) for light, image in whole.items()} for place, box in (("tap", "kettle"), ("hob", "hob"))}
+    layout["lit"] = {place: {light: strong(image, places[box]) for light, image in whole.items()} for place, box in (("tap", "kettle"), ("hob", "hob"))}
     layout["brightness"] = {light: float(np.exp(np.mean(np.log(image.mean(2) + 1e-4)))) for light, image in whole.items()}
     layout["cells"], layout["scales"] = cells, scales
     rounded = json.loads(json.dumps(layout), parse_float=lambda x: float(f"{float(x):.5g}"))

@@ -843,7 +843,7 @@ DOOR_OPENS = 101
 LEVER_TURNS = 68
 
 
-def pose(door=0.0, lever=0.0, water_level=0.0, fuse=1.0, knob=0.0, milk=0.0):
+def pose(door=0.0, lever=0.0, water_level=0.0, fuse=1.0, knob=0.0):
     made["fridge_hinge"].rotation_euler.z = math.radians(-DOOR_OPENS * door)
     made["lever"].rotation_euler.y = math.radians(LEVER_TURNS * lever)
     made["fuse_pivot"].rotation_euler.x = math.radians(-38 + 76 * (1 - fuse))

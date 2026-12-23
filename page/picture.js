@@ -198,7 +198,7 @@ void main() {
 
   // What's bright spreads a little in the eye. A flame is looked at, so the eye half gets used to it.
   vec2 toLamp = (uv - globe) * vec2(1., 1. / ASPECT), toRing = (uv - burner) * vec2(1., 1. / ASPECT);
-  light += lamplight * vec3(1., .60, .27) * (.00035 / (dot(toLamp, toLamp) + .005));
+  light += lamplight * vec3(1., .60, .27) * (.00022 / (dot(toLamp, toLamp) + .004));
   vec4 match = struck();
   light *= 1. - match.a;
   vec3 flames = crown() * .8 + match.rgb + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
@@ -269,10 +269,14 @@ export async function picture(canvas, images) {
   if (!gl) throw new Error('This browser has no WebGL 2 to draw the kitchen with')
   let at = prepare(gl, images)
   canvas.addEventListener('webglcontextlost', event => event.preventDefault())
-  canvas.addEventListener('webglcontextrestored', () => { at = prepare(gl, images) })
+  canvas.addEventListener('webglcontextrestored', () => {
+    at = prepare(gl, images)
+    if (shown) draw(shown)
+  })
 
   let eye // how wide the eye is open, as the log of the exposure
   let last
+  let shown // the state last asked for
 
   /** The frame fills the canvas, and loses its edges when the canvas is another shape. */
   function crop() {
@@ -282,6 +286,7 @@ export async function picture(canvas, images) {
   }
 
   function draw(state) {
+    shown = state
     if (gl.isContextLost()) return
     const scale = Math.min(devicePixelRatio || 1, 1400 / Math.max(canvas.clientWidth, 1))
     const width = Math.round(canvas.clientWidth * scale), height = Math.round(canvas.clientHeight * scale)
