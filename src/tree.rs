@@ -80,7 +80,8 @@ pub enum Kind {
     If { cond: Rc<Expr>, then: Rc<Block>, otherwise: Option<Rc<Block>> },
     Loop(Rc<Block>),
     Nursery(Rc<Block>),
-    Spawn(Rc<Block>),
+    /// It's `sure` when its nursery can't have shut.
+    Spawn { body: Rc<Block>, sure: bool },
     Continue,
     /// Work out every part, left to right, and then act on them.
     Act(Act, Vec<Rc<Expr>>),

@@ -1,0 +1,341 @@
+//! The promise: if the check lets a program start, nothing is left out, whenever it's stopped
+//! and whatever goes wrong. And if it's refused, there's a way it would have gone wrong.
+//!
+//! Programs are made up at random, and each is run with every stop and every failure.
+
+use std::fmt::Write;
+
+use later::world::{Meddling, run};
+
+/// Enough for any program here that ends at all.
+const PATIENCE: usize = 400;
+
+/// The same numbers every time, for the same seed.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % limit
+    }
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Around {
+    depth: usize,
+    in_loop: bool,
+    in_nursery: bool,
+    /// This block is the nursery's own.
+    its_own: bool,
+    in_fn: bool,
+}
+
+/// Writes a program down, one statement at a time.
+struct Writer {
+    dice: Dice,
+    text: String,
+    /// Each choice the program makes as it runs, and how many ways it can go.
+    knobs: Vec<usize>,
+    names: usize,
+    budget: usize,
+    fns: Vec<(String, bool)>,
+}
+
+impl Writer {
+    fn line(&mut self, depth: usize, text: &str) {
+        writeln!(self.text, "{}{text}", "  ".repeat(depth)).unwrap();
+    }
+
+    fn name(&mut self) -> String {
+        self.names += 1;
+        format!("n{}", self.names)
+    }
+
+    fn knob(&mut self, ways: usize) -> String {
+        self.knobs.push(ways);
+        format!("k{}", self.knobs.len() - 1)
+    }
+
+    fn block(&mut self, around: Around, most: usize) {
+        let mut flames: Vec<String> = Vec::new();
+        let mut out: Vec<&str> = Vec::new();
+        for _ in 0..1 + self.dice.below(most) {
+            if self.budget == 0 {
+                break;
+            }
+            self.budget -= 1;
+            self.statement(around, &mut flames, &mut out);
+        }
+        // Mostly tidy up by hand what has no `defer`.
+        for flame in flames {
+            if self.dice.chance(85) {
+                self.line(around.depth, &format!("{flame} blow-out"));
+            }
+        }
+        for thing in out {
+            if self.dice.chance(85) {
+                self.line(around.depth, away(thing));
+            }
+        }
+    }
+
+    fn inside(&mut self, around: Around, most: usize) {
+        self.block(Around { depth: around.depth + 1, its_own: false, ..around }, most);
+    }
+
+    fn statement(&mut self, around: Around, flames: &mut Vec<String>, out: &mut Vec<&'static str>) {
+        let Around { depth, .. } = around;
+        let nested = depth < 5;
+        match self.dice.below(25) {
+            0..=3 => {
+                let thing = ["tap", "fridge", "light"][self.dice.below(3)];
+                self.line(depth, if thing == "light" { "light on" } else if thing == "tap" { "tap open" } else { "fridge open" });
+                if self.dice.chance(75) {
+                    self.line(depth, &format!("defer {{ {} }}", away(thing)));
+                } else {
+                    out.push(thing);
+                }
+            }
+            4 | 5 => {
+                let flame = self.name();
+                self.line(depth, &format!("let {flame} = matchbox strike"));
+                match self.dice.below(8) {
+                    0 | 1 => self.line(depth, &format!("defer {{ {flame} blow-out }}")),
+                    2 => {
+                        self.line(depth, &format!("ring light({flame})"));
+                        self.line(depth, "defer { ring off await }");
+                    }
+                    3 => {
+                        self.line(depth, &format!("ring light({flame})"));
+                        out.push("ring");
+                    }
+                    4 if around.in_nursery => {
+                        self.line(depth, "spawn {");
+                        if self.dice.chance(80) {
+                            self.line(depth + 1, &format!("defer {{ {flame} blow-out }}"));
+                            self.inside(Around { depth, in_nursery: true, ..Around::default() }, 2);
+                        } else {
+                            self.line(depth + 1, "sleep(1) await");
+                            self.line(depth + 1, &format!("{flame} blow-out"));
+                        }
+                        self.line(depth, "}");
+                    }
+                    5 if self.fns.iter().any(|(_, takes)| *takes) => {
+                        let name = self.fns.iter().find(|(_, takes)| *takes).unwrap().0.clone();
+                        self.line(depth, &format!("{name}({flame})"));
+                    }
+                    _ => flames.push(flame),
+                }
+            }
+            6..=8 => self.line(depth, "sleep(1) await"),
+            9 => self.line(depth, "kettle fill await"),
+            10 => self.line(depth, "throw(\"no\")"),
+            11 | 12 if nested => {
+                let knob = self.knob(2);
+                self.line(depth, &format!("if {knob} == 1 {{"));
+                self.inside(around, 3);
+                if self.dice.chance(40) {
+                    self.line(depth, "} else {");
+                    self.inside(around, 3);
+                }
+                self.line(depth, "}");
+            }
+            13 if nested => {
+                let (count, knob) = (self.name(), self.knob(3));
+                self.line(depth, &format!("let mut {count} = 0"));
+                self.line(depth, "loop {");
+                self.line(depth + 1, &format!("if {count} == {knob} {{ break }}"));
+                self.line(depth + 1, &format!("{count} = {count} + 1"));
+                self.inside(Around { in_loop: true, ..around }, 3);
+                self.line(depth, "}");
+            }
+            14 | 15 if nested => {
+                self.line(depth, "nursery {");
+                self.block(Around { depth: depth + 1, in_nursery: true, its_own: true, ..around }, 4);
+                // The check takes it that a nursery has to wait, and that a child could go wrong.
+                self.line(depth + 1, "spawn { sleep(1) await }");
+                self.line(depth, "}");
+            }
+            16 | 17 if nested && around.in_nursery => {
+                self.line(depth, "spawn {");
+                self.inside(Around { depth, in_nursery: true, ..Around::default() }, 3);
+                self.line(depth, "}");
+            }
+            18 if nested => {
+                self.line(depth, "defer {");
+                self.inside(Around { depth, ..Around::default() }, 2);
+                self.line(depth, "}");
+            }
+            19 if nested => {
+                let error = self.name();
+                self.line(depth, &format!("with error({error}) {{"));
+                self.inside(Around { in_nursery: around.in_nursery && !around.its_own, ..around }, 2);
+                if self.dice.chance(50) {
+                    self.line(depth + 1, &format!("throw({error})"));
+                }
+                self.line(depth, "}");
+            }
+            20 if nested => {
+                self.line(depth, "with cancel() {");
+                self.inside(Around { depth, ..Around::default() }, 2);
+                self.line(depth, "}");
+            }
+            21 if around.in_loop => {
+                let leave = if self.dice.chance(50) { "break" } else { "continue" };
+                let knob = self.knob(2);
+                self.line(depth, &format!("if {knob} == 1 {{ {leave} }}"));
+            }
+            22 if around.in_fn => {
+                let knob = self.knob(2);
+                self.line(depth, &format!("if {knob} == 1 {{ return }}"));
+            }
+            23 if !self.fns.is_empty() => {
+                let which = self.dice.below(self.fns.len());
+                let (name, takes) = self.fns[which].clone();
+                self.line(depth, &if takes { format!("{name}(matchbox strike)") } else { format!("{name}()") });
+            }
+            24 if nested && around.in_nursery => {
+                let name = self.name();
+                self.line(depth, &format!("fn {name}() {{"));
+                self.inside(Around { depth, in_nursery: true, in_fn: true, ..Around::default() }, 3);
+                self.line(depth, "}");
+                let call = if self.dice.chance(30) { format!("defer {{ {name}() }}") } else { format!("{name}()") };
+                self.line(depth, &call);
+            }
+            _ => self.line(depth, "sleep(1) await"),
+        }
+    }
+}
+
+fn away(thing: &str) -> &'static str {
+    match thing {
+        "tap" => "tap close await",
+        "fridge" => "fridge close await",
+        "ring" => "ring off await",
+        _ => "light off",
+    }
+}
+
+/// A program, and how many ways each of its choices can go.
+fn make_up(seed: u64) -> (String, Vec<usize>) {
+    let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5eed);
+    let budget = 3 + dice.below(12);
+    let mut writer = Writer { dice, text: String::new(), knobs: Vec::new(), names: 0, budget, fns: Vec::new() };
+    for _ in 0..writer.dice.below(3) {
+        let name = format!("f{}", writer.fns.len());
+        let takes = writer.dice.chance(40);
+        writer.line(0, &format!("fn {name}({}) {{", if takes { "flame" } else { "" }));
+        if takes {
+            let first = ["defer { flame blow-out }", "ring light(flame)\n  defer { ring off await }", "flame blow-out", "sleep(1) await"];
+            let which = writer.dice.below(first.len());
+            writer.line(1, first[which]);
+        }
+        writer.block(Around { depth: 1, in_fn: true, ..Around::default() }, 3);
+        writer.line(0, "}");
+        writer.fns.push((name, takes));
+    }
+    writer.block(Around::default(), 6);
+    (writer.text, writer.knobs)
+}
+
+/// Every way the choices can go, or the first few.
+fn settings(knobs: &[usize]) -> Vec<Vec<usize>> {
+    let mut all = vec![Vec::new()];
+    for ways in knobs {
+        all = all.iter().flat_map(|setting| (0..*ways).map(|way| [&setting[..], &[way]].concat())).take(64).collect();
+    }
+    all
+}
+
+fn with(setting: &[usize], text: &str) -> String {
+    let knobs: String = setting.iter().enumerate().map(|(at, way)| format!("let k{at} = {way}\n")).collect();
+    knobs + text
+}
+
+/// Tries every stop with every failure, until one leaves something out. `also` goes wrong as well, each time.
+fn every_way(text: &str, also: Option<usize>, runs: &mut usize) -> Option<String> {
+    let program = later::read(text).expect("it's read before");
+    let mut left = |meddling: &Meddling| {
+        let ran = run(&program, meddling, PATIENCE);
+        *runs += 1;
+        let forgotten: Vec<&str> =
+            ran.world.out.keys().filter(|thing| !ran.world.broken.contains(thing)).map(|(kind, _)| *kind).collect();
+        let bad = !forgotten.is_empty() || ran.end.is_none();
+        let trouble = bad.then(|| format!("{text}\n{meddling:?} left {forgotten:?}, and it {}", if ran.end.is_some() { "ended" } else { "never ended" }));
+        (ran.moments, ran.world.heard.len(), trouble)
+    };
+    let (moments, _, trouble) = left(&Meddling::default());
+    if trouble.is_some() {
+        return trouble;
+    }
+    for stop in (0..=moments).map(Some).chain([None]) {
+        for broken in 0.. {
+            // Going wrong early can mean more is said later, so this goes on for as long as there are words.
+            let meddling = Meddling { stops: stop.into_iter().collect(), breaks: also.into_iter().chain([broken]).collect() };
+            let (_, words, trouble) = left(&meddling);
+            if trouble.is_some() {
+                return trouble;
+            }
+            if broken >= words {
+                break;
+            }
+        }
+    }
+    None
+}
+
+fn number(name: &str, otherwise: u64) -> u64 {
+    std::env::var(name).ok().and_then(|given| given.parse().ok()).unwrap_or(otherwise)
+}
+
+/// `SEED=5000 PROGRAMS=100000 cargo test --test promise -- --nocapture` tries others.
+#[test]
+fn what_starts_leaves_nothing_out_and_what_is_refused_would_have() {
+    let from = number("SEED", 0);
+    let (mut started, mut refused, mut unexplained, mut runs) = (0, 0, Vec::new(), 0);
+    for seed in from..from + number("PROGRAMS", 2000) {
+        let (text, knobs) = make_up(seed);
+        let texts: Vec<String> = settings(&knobs).iter().map(|setting| with(setting, &text)).collect();
+        let program = later::read(&texts[0]).unwrap_or_else(|faults| panic!("{}\n{}", texts[0], faults[0].show(&texts[0])));
+        let faults = later::check(&program).err().unwrap_or_default();
+        let mut witness = texts.iter().find_map(|text| every_way(text, None, &mut runs));
+        // A second thing can go wrong while the first is being tidied up.
+        let mut again = || texts.iter().find_map(|text| (0..30).find_map(|also| every_way(text, Some(also), &mut runs)));
+        if witness.is_none() && (!faults.is_empty() || seed % 10 == 0) {
+            witness = again();
+        }
+        if faults.is_empty() {
+            assert!(witness.is_none(), "{seed} started, and shouldn't have:\n{}", witness.unwrap());
+            started += 1;
+            continue;
+        }
+        refused += 1;
+        if witness.is_none() {
+            let faults: Vec<String> = faults.iter().map(|fault| fault.show(&texts[0])).collect();
+            unexplained.push(format!("{seed} refused, and I can't see why:\n{}{}", texts[0], faults.join("\n")));
+        }
+    }
+    println!("{started} started, {refused} refused, {} for no reason I could find; {runs} runs", unexplained.len());
+    // It's allowed to be a little careful: it can't see that a `+` won't overflow, or that a line is never reached.
+    assert!(unexplained.len() * 50 <= refused, "{}", unexplained.join("\n\n"));
+}
+
+#[test]
+fn a_second_stop_changes_nothing() {
+    for seed in 0..200 {
+        let (text, knobs) = make_up(seed);
+        let text = with(&vec![0; knobs.len()], &text);
+        let program = later::read(&text).expect("it reads");
+        let whole = run(&program, &Meddling::default(), PATIENCE);
+        for first in 0..whole.moments {
+            let once = run(&program, &Meddling { stops: [first].into(), ..Meddling::default() }, PATIENCE);
+            for second in first + 1..once.moments {
+                let twice = run(&program, &Meddling { stops: [first, second].into(), ..Meddling::default() }, PATIENCE);
+                assert_eq!(once.world.heard, twice.world.heard, "stopped at {first} and {second}:\n{text}");
+            }
+        }
+    }
+}

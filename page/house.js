@@ -1,7 +1,7 @@
 // A kitchen. It does what it's told, in its own time, and knows nothing of who's telling it.
 // Whatever's left on stays on.
 
-const clamp = x => Math.min(1, Math.max(0, x))
+const within = x => Math.min(1, Math.max(0, x))
 const toward = (x, to, by) => x < to ? Math.min(to, x + by) : Math.max(to, x - by)
 
 /** What each word does, and what has to be true before it's done. With no `until`, it's done at once. */
@@ -82,9 +82,9 @@ export class House {
     if (!ring.on) ring.caught = false
 
     const dark = light.glow === 0
-    this.water = clamp(this.water + dt * (tap.open / 8 - (dark && tap.open === 0 ? 1 / 3 : 0)))
-    this.soup = clamp(this.soup + dt * (ring.flame / 11 - (dark && ring.flame === 0 ? 1 / 4 : 0)))
-    this.milk = clamp(this.milk + dt * (fridge.open === 1 ? 1 / 4 : fridge.open === 0 && dark ? -1 : 0))
+    this.water = within(this.water + dt * (tap.open / 8 - (dark && tap.open === 0 ? 1 / 3 : 0)))
+    this.soup = within(this.soup + dt * (ring.flame / 11 - (dark && ring.flame === 0 ? 1 / 4 : 0)))
+    this.milk = within(this.milk + dt * (fridge.open === 1 ? 1 / 4 : fridge.open === 0 && dark ? -1 : 0))
 
     for (const [id, { until, say, since }] of this.#asked) {
       if (until(this, say, since)) {

@@ -14,3 +14,7 @@ opt-level = "s"
 lto = true
 panic = "abort"
 strip = true
+
+# Tests run every way a program could go, so they're worth the wait.
+[profile.test]
+opt-level = 2

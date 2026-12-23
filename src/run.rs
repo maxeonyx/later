@@ -343,7 +343,7 @@ impl Machine {
                 task.frames.push(Frame::Loop { body: body.clone(), here: here.clone() });
                 self.enter(task, body.clone(), env(), None)
             }
-            Kind::Spawn(body) => self.spawn(task, body, env(), expr.span),
+            Kind::Spawn { body, .. } => self.spawn(task, body, env(), expr.span),
             Kind::Continue => ready(Next::Leave(Exit::Continued)),
             Kind::Act(_, parts) => {
                 task.frames.push(Frame::Act { expr: expr.clone(), got: Vec::new(), here: here.clone() });
@@ -578,7 +578,7 @@ impl Machine {
             up = above.parent;
         }
         let Some((parent, depth)) = found else {
-            return fail(task, span, "This child has no parent. `spawn` goes inside a `nursery { }`.");
+            return fail(task, span, "There's no nursery open here. `spawn` goes inside a `nursery { }`.");
         };
         let frames = match self.tasks.get_mut(&parent) {
             Some(above) => &mut above.frames,
@@ -586,7 +586,7 @@ impl Machine {
         };
         let children = frames[depth].children().expect("it was found by its children");
         if children.closed {
-            return fail(task, span, "Everyone's gone home, so a child can't come in now.");
+            return fail(task, span, "This nursery's children have all gone, so it's shut.");
         }
         children.here += 1;
         self.count += 1;

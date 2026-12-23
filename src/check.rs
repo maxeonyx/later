@@ -262,7 +262,10 @@ impl Check {
                 }
                 for ((way, after), span) in inside.0 {
                     for (state, wrong) in self.tidy(body, env, &after) {
-                        ways.add(if wrong.is_some() { Way::Failed } else { way.clone() }, state, span);
+                        match wrong {
+                            Some(wrong) => ways.add(Way::Failed, state, wrong),
+                            None => ways.add(way.clone(), state, span),
+                        }
                     }
                 }
                 return paths;
@@ -278,7 +281,10 @@ impl Check {
                         }
                         (Catches::Cancel, Way::Stopped) => {
                             for (state, wrong) in self.tidy(&with.body, env, &after) {
-                                ways.add(if wrong.is_some() { Way::Failed } else { Way::Stopped }, state, span);
+                                match wrong {
+                                    Some(wrong) => ways.add(Way::Failed, state, wrong),
+                                    None => ways.add(Way::Stopped, state, span),
+                                }
                             }
                         }
                         _ => ways.add(way, after, span),
@@ -450,7 +456,12 @@ impl Check {
                 after.into_iter().collect()
             }
             Tree::Loop(body) => self.go_round(body, env, state, ways),
-            Tree::Spawn(body) => vec![Path { kind: Kind::Plain, state: self.spawn(body, env, state), env: env.clone() }],
+            Tree::Spawn { body, sure } => {
+                if !sure {
+                    ways.add(Way::Failed, state.clone(), expr.span);
+                }
+                vec![Path { kind: Kind::Plain, state: self.spawn(body, env, state), env: env.clone() }]
+            }
             Tree::Continue => {
                 ways.add(Way::Continued, state.clone(), expr.span);
                 Vec::new()

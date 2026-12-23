@@ -218,9 +218,35 @@ enum Is {
 struct Inside {
     function: bool,
     looped: bool,
-    nursery: bool,
+    nursery: Nursery,
     /// `defer`, `with cancel` or `spawn`, which nothing can jump out of.
     walled: Option<&'static str>,
+}
+
+/// Where a child would go from here.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Nursery {
+    #[default]
+    None,
+    /// Straight into this block, which is the nursery's own.
+    Own,
+    /// Into one that's open for as long as this is running.
+    Around,
+    /// Into one that was around when this function was written. It could be shut by the time it's called.
+    Perhaps,
+}
+
+impl Inside {
+    /// In an `if` or a `loop` here.
+    fn deeper(self) -> Inside {
+        Inside { nursery: if self.nursery == Nursery::Own { Nursery::Around } else { self.nursery }, ..self }
+    }
+
+    /// In a function written here.
+    fn function(self) -> Inside {
+        let nursery = if self.nursery == Nursery::None { Nursery::None } else { Nursery::Perhaps };
+        Inside { function: true, nursery, ..Inside::default() }
+    }
 }
 
 pub struct Reader {
@@ -461,7 +487,9 @@ impl Reader {
                 let (catches, inside) = match &*effect {
                     "error" => {
                         let name = self.name("I need a name for what went wrong, like `error(e)`.")?;
-                        (Catches::Error(name), self.inside)
+                        // In a nursery's own block this runs once the children have gone, and it's shut.
+                        let nursery = if self.inside.nursery == Nursery::Own { Nursery::None } else { self.inside.nursery };
+                        (Catches::Error(name), Inside { nursery, ..self.inside })
                     }
                     "cancel" => (Catches::Cancel, Inside { walled: Some("a `with cancel()`"), ..Inside::default() }),
                     _ => return Err(Fault::new(start.span.to(self.last()), "Only `error(e)` and `cancel()` can be caught yet.")),
@@ -532,7 +560,7 @@ impl Reader {
             }
             self.want(")", "I need a `)` here.")?;
         }
-        let inside = Inside { function: true, nursery: self.inside.nursery, ..Inside::default() };
+        let inside = self.inside.function();
         self.captures.push((self.names.len(), BTreeSet::new()));
         let body = if self.is_sign("{") {
             self.body(inside, &params, true)?
@@ -755,7 +783,7 @@ impl Reader {
                 let taken_brace = std::mem::replace(&mut self.taken_brace, true);
                 let cond = self.expr(false)?;
                 self.taken_brace = taken_brace;
-                let then = self.block(self.inside)?;
+                let then = self.block(self.inside.deeper())?;
                 let otherwise = if self.skip_word("else") {
                     if self.is_word("if") {
                         let next = self.next().span;
@@ -764,7 +792,7 @@ impl Reader {
                         self.deep -= 1;
                         Some(only(chained))
                     } else {
-                        Some(self.block(self.inside)?)
+                        Some(self.block(self.inside.deeper())?)
                     }
                 } else {
                     None
@@ -772,20 +800,21 @@ impl Reader {
                 Ok(Rc::new(Expr { span: from.to(self.last()), kind: Kind::If { cond, then, otherwise } }))
             }
             "loop" => {
-                let body = self.block(Inside { looped: true, ..self.inside })?;
+                let body = self.block(Inside { looped: true, ..self.inside.deeper() })?;
                 Ok(Rc::new(Expr { span: from.to(body.span), kind: Kind::Loop(body) }))
             }
             "nursery" => {
-                let body = self.block(Inside { nursery: true, ..self.inside })?;
+                let body = self.block(Inside { nursery: Nursery::Own, ..self.inside })?;
                 Ok(Rc::new(Expr { span: from.to(body.span), kind: Kind::Nursery(body) }))
             }
             "spawn" => {
-                if !self.inside.nursery {
-                    self.faults.push(Fault::new(from, "This child has no parent. `spawn` goes inside a `nursery { }`."));
+                if self.inside.nursery == Nursery::None {
+                    self.faults.push(Fault::new(from, "There's no nursery open here. `spawn` goes inside a `nursery { }`."));
                 }
-                let inside = Inside { nursery: self.inside.nursery, walled: Some("a `spawn`"), ..Inside::default() };
+                let sure = self.inside.nursery != Nursery::Perhaps;
+                let inside = Inside { nursery: Nursery::Around, walled: Some("a `spawn`"), ..Inside::default() };
                 let body = self.block(inside)?;
-                Ok(Rc::new(Expr { span: from.to(body.span), kind: Kind::Spawn(body) }))
+                Ok(Rc::new(Expr { span: from.to(body.span), kind: Kind::Spawn { body, sure } }))
             }
             "break" | "continue" | "return" => {
                 let allowed = if &**word == "return" { self.inside.function } else { self.inside.looped };
@@ -850,7 +879,7 @@ impl Reader {
         if object {
             return Err(Fault::new(self.peek().span, "This looks like an object, and they aren't built yet."));
         }
-        let inside = Inside { function: true, nursery: self.inside.nursery, ..Inside::default() };
+        let inside = self.inside.function();
         self.captures.push((self.names.len(), BTreeSet::new()));
         let body = self.body(inside, &[], true)?;
         let captures = self.captures.pop().map(|(_, captures)| captures).unwrap_or_default();
