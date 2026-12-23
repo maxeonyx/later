@@ -19,7 +19,7 @@ KETTLE_SIZE = 1.14
 WATER = (0.014, 0.250)
 SPOUT = Vector((0.09, -0.42, 1.405))
 RING = Vector((0.97, -0.37, 0.94))
-PAN = 0.112
+PAN = 0.142
 KNOB = Vector((RING.x, -0.628, 0.762))
 MATCHBOX = Vector((0.545, -0.45, 0.92))
 FUSE = (1.12, 1.90)
@@ -325,7 +325,7 @@ def materials():
         tile=material("tile", (0.74, 0.71, 0.62), 0.13, coat=0.6, bump=(26, 0.10), vary=0.16),
         grout=material("grout", (0.34, 0.31, 0.26), 0.9),
         floor=material("floor", (0.30, 0.115, 0.055), 0.30, coat=0.25, bump=(14, 0.16), vary=0.28),
-        paint=material("paint", (0.030, 0.105, 0.092), 0.34, coat=0.35, bump=(60, 0.02)),
+        paint=material("paint", (0.026, 0.122, 0.106), 0.34, coat=0.35, bump=(60, 0.02)),
         dark=material("dark", (0.012, 0.014, 0.016), 0.5),
         oak=wood("oak", (0.50, 0.265, 0.105), (0.27, 0.115, 0.038)),
         board=wood("board", (0.42, 0.19, 0.07), (0.20, 0.075, 0.024), along=(9, 9, 1)),
@@ -782,7 +782,15 @@ def lights(m):
     sky.visible_camera = False
     sky.visible_glossy = False
 
-    globe = ball("lamp_globe", 0.150, LAMP, glowing("globe", (1.0, 0.80, 0.55), 0))
+    opal = glowing("globe", LAMP_COLOR, 0)
+    nodes, links = opal.node_tree.nodes, opal.node_tree.links
+    facing, ramp = nodes.new("ShaderNodeLayerWeight"), nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = (1.0, 0.84, 0.60, 1)
+    ramp.color_ramp.elements[1].color = (0.50, 0.27, 0.10, 1)
+    ramp.color_ramp.elements[0].position = 0.25
+    links.new(facing.outputs["Facing"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], nodes["Principled BSDF"].inputs["Emission Color"])
+    globe = ball("lamp_globe", 0.150, LAMP, opal)
     globe.visible_shadow = globe.visible_diffuse = False
     light("lamp", "POINT", LAMP, 62, LAMP_COLOR, shadow_soft_size=0.15).visible_camera = False
     cylinder("lamp_cap", 0.052, 0.045, LAMP + Vector((0, 0, 0.135)), m["brass"], edge=0.012)

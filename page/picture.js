@@ -32,7 +32,7 @@ uniform vec3 door;                  // which two frames, and how far between
 uniform float ajar;
 uniform vec3 small[4];
 uniform float flow, level, flame, steam, now, exposure, pixel;
-uniform vec3 byTap, byHob;
+uniform vec3 byTap, byHob, bySteam;
 uniform vec4 stick;                 // the match's head, and how lit it is
 
 const float ASPECT = ${number(1200 / 1080)};
@@ -126,6 +126,8 @@ void water(inout vec3 light) {
 
 const vec2 burner = ${point(marks.ring)};
 const float across = ${number(marks.ring_across)}, down = ${number(marks.ring_down)}, tall = ${number(marks.flame)};
+const vec2 panAt = ${point(marks.pan)};
+const float panAcross = ${number(marks.pan_across)}, panDown = ${number(marks.pan_down)};
 vec3 crown() {
   vec2 from = (uv - burner) / vec2(across, 1.);
   if (flame <= 0. || abs(from.x) > 1.7 || from.y > down * 1.8 || from.y < -down - tall * 1.6) return vec3(0);
@@ -134,15 +136,17 @@ vec3 crown() {
     float turn = (float(i) + .5) / 14., a = turn * 6.28318;
     float caught = smoothstep(turn * .8, turn * .8 + .2, flame);   // it lights round the ring
     if (caught <= 0.) continue;
-    float alive = noise(vec2(float(i) * 3.7, now * 7.)), high = tall * caught * (.62 + .34 * alive);
+    float alive = noise(vec2(float(i) * 3.7, now * 7.)), high = tall * caught * (.80 + .34 * alive);
     float t = (sin(a) * down + burner.y - uv.y) / high;
     if (t <= 0. || t >= 1.) continue;
-    float x = abs(from.x - cos(a) * (1. + .20 * t) - (noise(vec2(float(i), now * 4.)) - .5) * .10 * t);
+    float x = abs(from.x - cos(a) * (1. + .34 * t * t) - (noise(vec2(float(i), now * 4.)) - .5) * .10 * t);
     float tongue = .21 * pow(t, .4) * pow(1. - t, .7) * 1.6, heart = .13 * pow(t, .3) * max(0., 1. - t * 1.9);
     float far = .7 + .3 * sin(a);
     light += far * caught * (vec3(.04, .15, 1.) * smoothstep(1., .1, x / tongue) * .8 + vec3(.22, .62, 1.) * smoothstep(1., .5, x / max(heart, 1e-4)) + vec3(.55, .18, .5) * smoothstep(1., 0., x / tongue) * smoothstep(.5, .95, t) * .35);
   }
-  return light;
+  // The pan stands in front of what's behind its rim.
+  float side = clamp((uv.x - panAt.x) / panAcross, -1., 1.);
+  return light * smoothstep(-.001, .002, uv.y - panAt.y - panDown * sqrt(1. - side * side));
 }
 
 const vec2 soupAt = ${point(marks.soup)};
@@ -154,7 +158,7 @@ void breath(inout vec3 light) {
   float wisps = clouds(vec2(side * 1.7 + 3., up * 3.6 - now * .55));
   wisps = smoothstep(.40, .78, wisps + .16 * noise(vec2(side * 3., up * 7. - now * .9)));
   float shape = smoothstep(-.05, .12, up) * smoothstep(1., .25, up) * exp(-side * side * mix(3.2, 1.3, up));
-  light = mix(light, byHob * mix(1.1, .35, up), clamp(wisps * shape * steam * .20, 0., 1.));
+  light = mix(light, bySteam * mix(1., .5, up), clamp(wisps * shape * steam * .34, 0., 1.));
 }
 
 vec3 struck() {
@@ -186,7 +190,7 @@ void main() {
 
   // What's bright spreads a little in the eye. A flame is looked at, so the eye half gets used to it.
   vec2 toLamp = (uv - globe) * vec2(1., 1. / ASPECT), toRing = (uv - burner) * vec2(1., 1. / ASPECT);
-  light += lamplight * vec3(1., .60, .27) * (.0008 / (dot(toLamp, toLamp) + .008));
+  light += lamplight * vec3(1., .60, .27) * (.00035 / (dot(toLamp, toLamp) + .005));
   vec3 flames = crown() * .8 + struck() * .9 + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
 
   light = light * exposure + flames * pow(exposure, .3);
@@ -195,7 +199,7 @@ void main() {
   float strongest = max(max(light.r, light.g), light.b);
   vec3 seen = mix(light * (film(vec3(strongest)).x / max(strongest, 1e-5)), film(light), .22);
   seen = pow(clamp(seen, 0., 1.), vec3(1. / 2.2));
-  seen = mix(seen, seen * seen * (3. - 2. * seen), .22);
+  seen = mix(seen, seen * seen * (3. - 2. * seen), .34);
   seen += (hash(gl_FragCoord.xy + fract(now) * 61.) + hash(gl_FragCoord.yx + 17.3 + fract(now) * 37.) - 1.) / 210.;
   shown = vec4(seen, 1);
 }`
@@ -293,7 +297,7 @@ export async function picture(canvas, images) {
     last = now
     eye = passed === Infinity ? wanted : wanted + (eye - wanted) * Math.exp(-passed / (wanted > eye ? 1.5 : 0.22))
 
-    const sum = place => [0, 1, 2].map(i => LIGHTS.reduce((total, light) => total + strength[light] * lit[place][light][i], 0))
+    const sum = (place, share = {}) => [0, 1, 2].map(i => LIGHTS.reduce((total, light) => total + (share[light] ?? 1) * strength[light] * lit[place][light][i], 0))
     const spillAt = spills.findIndex(spill => spill >= state.fridge)
     const spill = spillAt <= 0 ? [0, 0, 0] : [spillAt - 1, spillAt, (state.fridge - spills[spillAt - 1]) / (spills[spillAt] - spills[spillAt - 1])]
     const dim = Math.min(1, state.fridge / spills[0])
@@ -323,6 +327,7 @@ export async function picture(canvas, images) {
     gl.uniform1f(at.exposure, Math.exp(eye))
     gl.uniform3fv(at.byTap, sum('tap'))
     gl.uniform3fv(at.byHob, sum('hob'))
+    gl.uniform3fv(at.bySteam, sum('hob', { lamp: 2.2, moon: 1.6, ring: 0.3 }))
     const match = state.match
     const [x0, y0] = marks.match_from, [x1, y1] = marks.match_to
     gl.uniform4fv(at.stick, match ? [mix(x0, x1, match.at), mix(y0, y1, match.at) - 0.05 * Math.sin(Math.PI * match.at), match.lit * (1 + 0.1 * waver), 1] : [0, 0, 0, 0])

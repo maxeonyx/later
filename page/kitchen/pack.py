@@ -15,7 +15,7 @@ import numpy as np
 
 LIGHTS = ("moon", "lamp", "fridge", "ring")
 SMALL = ("lever", "water", "fuse", "knob")
-DOOR_COLUMNS = 6
+DOOR_COLUMNS = 7
 QUALITY = dict(moon=80, lamp=84, ring=74, fridge=70, match=62, door_moon=66, door_lamp=74, door_fridge=68, small_moon=76, small_lamp=80, small_fridge=72, small_ring=70)
 
 source, dest = sys.argv[sys.argv.index("--") + 1 :][:2]
@@ -83,8 +83,8 @@ def main():
         return round((box[2] - box[0]) * wide * scale), round((box[3] - box[1]) * high * scale)
 
     # The door: a grid of its frames for each light that reaches it.
-    door = size_of("door", 0.8)
-    rows = -(-frames["door"] // DOOR_COLUMNS)
+    door = tuple(reversed(load("door_0_lamp").shape[:2]))
+    rows = -(-(frames["door"] + 1) // DOOR_COLUMNS)
     for light in ("moon", "lamp", "fridge"):
         paper = np.zeros((rows * door[1], DOOR_COLUMNS * door[0], 3), np.float32)
         pictures = {i: f"door_{i}_{light}" for i in range(light == "fridge", frames["door"])}  # shut, it lets no light of its own out

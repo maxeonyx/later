@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scene
 
 ASPECT = 10 / 9
-DOOR_FRAMES = 11
+DOOR_FRAMES = 20
+DOOR_SIZE = 0.7
 LEVER_FRAMES = 7
 WATER_FRAMES = 9
 FUSE_FRAMES = 4
@@ -93,7 +94,7 @@ def layout():
         ring=at(ring + Vector((0, 0, 0.034))),
         ring_across=at(ring + Vector((0.100, 0, 0.034)))[0] - at(ring + Vector((0, 0, 0.034)))[0],
         ring_down=at(ring + Vector((0, -0.100, 0.034)))[1] - at(ring + Vector((0, 0, 0.034)))[1],
-        flame=at(ring + Vector((0, 0, 0.034)))[1] - at(ring + Vector((0, 0, 0.112)))[1],
+        flame=at(ring + Vector((0, 0, 0.034)))[1] - at(ring + Vector((0, 0, 0.034 + scene.PAN - 0.030)))[1],
         soup=at(top),
         soup_across=at(top + Vector((0.18, 0, 0)))[0] - at(top)[0],
         soup_down=at(top + Vector((0, -0.18, 0)))[1] - at(top)[1],
@@ -103,6 +104,8 @@ def layout():
         lamp_across=at(scene.LAMP + Vector((0.15, 0, 0)))[0] - at(scene.LAMP)[0],
         fridge=at(((f["left"] + f["right"]) / 2, f["front"] + 0.2, f["top"] - 0.25)),
     )
+    pan = ring + Vector((0, 0, scene.PAN))
+    marks.update(pan=at(pan), pan_across=at(pan + Vector((0.172, 0, 0)))[0] - at(pan)[0], pan_down=at(pan + Vector((0, -0.172, 0)))[1] - at(pan)[1])
     frames = dict(door=DOOR_FRAMES, lever=LEVER_FRAMES, water=WATER_FRAMES, fuse=FUSE_FRAMES, knob=KNOB_FRAMES)
     return dict(parts=parts, places=places, marks=marks, frames=frames, spills=FRIDGE_SPILLS)
 
@@ -116,7 +119,7 @@ def jobs(parts):
         yield f"fridge_{i}", "fridge", dict(door=open_), None, 0.7
     yield "match", "match", {}, None, 0.5
     yield "match_ring", "match_ring", {}, None, 0.5
-    yield "door_open_ring", "ring", dict(door=1, knob=1), parts["door"], 0.8
+    yield "door_open_ring", "ring", dict(door=1, knob=1), parts["door"], DOOR_SIZE
     small = [
         *((f"lever_{i}", dict(lever=i / (LEVER_FRAMES - 1)), "lever") for i in range(LEVER_FRAMES)),
         *((f"water_{i}", dict(water_level=i / (WATER_FRAMES - 1)), "water") for i in range(WATER_FRAMES)),
@@ -130,7 +133,7 @@ def jobs(parts):
         for i in range(DOOR_FRAMES):
             if light == "fridge" and i == 0:
                 continue
-            yield f"door_{i}_{light}", light, dict(door=i / (DOOR_FRAMES - 1)), parts["door"], 0.8
+            yield f"door_{i}_{light}", light, dict(door=i / (DOOR_FRAMES - 1)), parts["door"], DOOR_SIZE
 
 
 def prepare(samples, threads):
