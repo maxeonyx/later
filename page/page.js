@@ -403,7 +403,7 @@ function rest(dt) {
   const still = !visit && (out === 0 || goingOut && swept > others.at(-1).at / SPEED + 1.5)
   calm = still ? calm + dt : 0
   if (calm === 0) trace = 1.2
-  if (returning && calm > (leaves() ? 2.6 : 1.2)) {
+  if (returning && calm > (leaves() ? 4.5 : 1.2)) {
     returning = false
     goingOut = true
   }

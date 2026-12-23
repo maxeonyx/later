@@ -116,6 +116,8 @@ void water(inout vec3 light) {
   float wide = streamWidth * mix(.35, 1., flow) * (1. - .28 * fall);
   float sway = (noise(vec2(uv.y * 30. - now * 7., 2.)) - .5) * .0016 * fall;
   float d = (uv.x - spout.x - sway) / wide;
+  // The window's behind it, so in the dark it's the brightest thing there.
+  vec3 shine = byTap + moonlight * vec3(.036, .05, .066);
   float body = smoothstep(1., .72, abs(d)) * smoothstep(.02, .16, flow) * smoothstep(0., .03, fall) * smoothstep(1.03, .99, fall);
   // The last of it comes in drops.
   float beads = smoothstep(.45, .7, noise(vec2(3., uv.y * 34. - now * 13.)));
@@ -126,12 +128,12 @@ void water(inout vec3 light) {
     vec3 behind = room(uv + vec2(d * abs(d) * -.016, .004)) * .78;
     float threads = noise(vec2(d * 3.2 + 9., uv.y * 26. - now * 11.));
     float glint = pow(max(0., 1. - abs(d + .42) * 2.6), 2.) * (.55 + .9 * threads) + pow(max(0., 1. - abs(d - .55) * 4.), 2.) * .5 * threads;
-    light = mix(light, behind + byTap * (.25 + 2.4 * glint), body);
+    light = mix(light, behind + shine * (.25 + 2.4 * glint), body);
   }
   // Where it lands it breaks white.
   vec2 land = vec2(uv.x - spout.x, (uv.y - bottom) * 1.6) / streamWidth;
   float foam = exp(-dot(land, land) * .22) * (.35 + .9 * noise(vec2(uv.x * 420., uv.y * 420. - now * 16.)));
-  light += byTap * foam * .9 * smoothstep(.1, .6, flow);
+  light += shine * foam * .9 * smoothstep(.1, .6, flow);
 }
 
 vec3 crown() {
@@ -310,7 +312,7 @@ export async function picture(canvas, images) {
     const wanted = Math.log(0.24 / Math.pow(bright + 0.00025, 0.924))
     const passed = last === undefined ? Infinity : clamp(now - last, 0, 1)
     last = now
-    eye = passed === Infinity ? wanted : wanted + (eye - wanted) * Math.exp(-passed / (wanted > eye ? 1.5 : 0.22))
+    eye = passed === Infinity ? wanted : wanted + (eye - wanted) * Math.exp(-passed / (wanted > eye ? 1.1 : 0.22))
 
     const sum = (place, share = {}) => [0, 1, 2].map(i => LIGHTS.reduce((total, light) => total + (share[light] ?? 1) * strength[light] * lit[place][light][i], 0))
     const spillAt = spills.findIndex(spill => spill >= state.fridge)
