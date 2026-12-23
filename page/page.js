@@ -24,6 +24,7 @@ let program
 function write(words) {
   if (text.value !== words) text.value = words
   program = read(words)
+  next = null
   lit.set(words)
   lit.blame(program.faults)
   $('strikes').replaceChildren(...strikes(words).map(({ at, column, length, struck, text }) => {
@@ -146,6 +147,8 @@ document.addEventListener('keydown', event => {
 
 /** One house for each moment, once they've been built. */
 let others = []
+/** The next lot, built and not begun. */
+let next = null
 let began = 0
 /** Which of them is this one. */
 let mine = 0
@@ -155,7 +158,8 @@ let out = 0
 
 function goOut() {
   if (visit) leave()
-  others = moments(program)
+  others = next ?? moments(program)
+  next = null
   const stopped = house.stoppedAt ?? 0
   mine = others.reduce((near, one, at) => Math.abs(one.at - stopped) < Math.abs(others[near].at - stopped) ? at : near, 0)
   others.forEach((one, at) => { one.wait = at / others.length * 0.7 })
@@ -250,8 +254,6 @@ for (const kind of ['pointerup', 'pointercancel']) {
       return
     }
     house.turn(hand.name)
-    if (hand.name !== 'fuse') return
-    noise.click(house.power === 1)
     if (house.power === 0 && visit) leave()
   })
 }
@@ -288,7 +290,14 @@ function live(dt) {
     lit.blame([end])
   } else if (stopped && !fromTheHill) {
     seen.stops++
-    if (!seen.hills.has(text.value)) setTimeout(() => { if (!visit && !goingOut) goOut() }, 1300)
+    if (!seen.hills.has(text.value)) {
+      // It takes a moment to build, so that happens while it's dark.
+      setTimeout(() => {
+        next = moments(program)
+        hillside.spot(0, next.length)
+      }, 500)
+      setTimeout(() => { if (!visit && !goingOut) goOut() }, 1300)
+    }
   }
 }
 
@@ -316,14 +325,14 @@ function frame(time) {
 
   root.style.setProperty('--light', (house.light.glow * house.power * (1 - ease(out))).toFixed(3))
   $('hill').hidden = out === 0
-  $('kitchen').style.opacity = 1 - Math.min(1, out / 0.12)
-  if (out < 0.12) {
+  // Further out than this, the picture's lost in the window's own glow.
+  if (ease(out) < 0.36) {
     draw({
       light: house.light.glow, fridge: house.fridge.open, power: house.power, fuse: house.power, tap: house.tap.open,
       water: house.water, ring: house.ring.flame, soup: house.soup, match: house.matches.values().next().value ?? null, milk: house.milk, now: clock,
     })
   }
-  if (out > 0) hillside.draw({ houses: others.map(one => one.house.shows()), mine, out: ease(out), now: clock })
+  if (out > 0) hillside.draw({ houses: others.map((one, at) => (at === mine && !goingOut ? house : one.house).shows()), mine, out: ease(out), now: clock, inside: $('kitchen') })
 
   point()
   $('printed').textContent = house.printed.slice(-4).join('\n')
