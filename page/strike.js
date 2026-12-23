@@ -1,6 +1,6 @@
 import { tokens } from './text.js'
 
-const STRUCK = /^( *)\/\/ ?/
+const STRUCK = /^( *)# ?/
 
 /**
  * Every line that could be struck out, or put back: where it is, and what the program is without it, or with it.
@@ -19,7 +19,7 @@ export function strikes(text) {
     if (bare !== line) {
       found.push({ at, column, length: line.trimEnd().length - column, struck: true, text: rewrite(at, last, line => line.replace(STRUCK, '$1')) })
     } else {
-      found.push({ at, column, length: line.trimEnd().length - column, struck: false, text: rewrite(at, last, line => line.slice(0, column) + '// ' + line.slice(column)) })
+      found.push({ at, column, length: line.trimEnd().length - column, struck: false, text: rewrite(at, last, line => line.slice(0, column) + '# ' + line.slice(column)) })
     }
   }
   return found

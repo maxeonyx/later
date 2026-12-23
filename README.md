@@ -1,38 +1,48 @@
 # later
 
-A programming language where cleanup is not an afterthought.
+A programming language where cleanup is not an afterthought. Anything can be stopped, what's stopped tidies up, and a parent never leaves before its children.
 
-**later** explores:
-- Linear types for guaranteed resource cleanup
-- Cancellation safety (all code is cancellable)
-- Structured concurrency with task hierarchies
-- Effects for control flow (errors, generators, cancellation)
-- Fallible cleanup that the type system acknowledges
-- Multistage programming (build → startup → runtime)
-- Left-to-right evaluation (BODMAS is buried 🪦)
+There's a switch at **https://maxeonyx.com/later/**.
 
-## Status
+```later
+light on
+defer { light off }
 
-Early development. See [docs/VISION.md](docs/VISION.md) for the design and [docs/PLAN.md](docs/PLAN.md) for implementation status.
-
-## Building
-
-```bash
-cargo build
+nursery {
+    spawn {
+        tap open
+        defer { tap close await }
+        kettle fill await
+    }
+    spawn {
+        fridge open
+        defer { fridge close await }
+        milk find await
+    }
+}
 ```
 
-## Testing
+Everything reads from left to right, sums included: `2 + 3 * 4` is 20, and `5 double` is `double(5)`.
+
+Take out one of those `defer`s and it won't start:
+
+```
+$ later kitchen.later
+line 6: If it's stopped here, nobody says `tap close`.
+```
+
+It knows that before anything runs. It follows every way out of the program: every place a stop can land, everything that can go wrong, and every `break` and `return`.
+
+## Running it
 
 ```bash
+cargo run -- examples/serve.later                  # runs it, in a world with its own clock
+cargo run -- examples/serve.later --every-moment   # stops it at each moment there is, and says what was left out
 cargo test
 ```
 
-## Running
+`node page/build.js` builds the page into `page/dist/index.html`. It needs the `wasm32-unknown-unknown` target.
 
-```bash
-cargo run -- examples/int_literal.later
-```
+## Where it is
 
-## License
-
-TBD
+The core runs. Effects of your own, objects, types, borrowing, sizes and stages are still ahead. [docs/VISION.md](docs/VISION.md) is where it's going, and [docs/PLAN.md](docs/PLAN.md) is how far it's got.

@@ -55,6 +55,7 @@ function tell(message) {
   }))
 }
 
+text.addEventListener('focus', () => root.toggleAttribute('data-read', true))
 text.addEventListener('input', () => {
   leave()
   write(text.value)
@@ -279,6 +280,7 @@ function live(dt) {
   const { end, stopped } = visit
   const fromTheHill = stopAt !== null
   visit = null
+  root.toggleAttribute('data-read', true)
   flick(false)
   if (end.how === 'failed') {
     tell(end.message)

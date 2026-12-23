@@ -1,6 +1,6 @@
 // The program's own text, which lights up where it's running.
 
-const TOKEN = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|([A-Za-z_][\w-]*)|(\d+)|(\s+)|(.)/g
+const TOKEN = /(#[^\n]*)|("(?:\\.|[^"\\\n])*"?)|([A-Za-z_][\w-]*)|(\d+)|(\s+)|(.)/g
 const KINDS = ['aside', 'words', 'name', 'number', 'gap', 'mark']
 const KEYWORDS = new Set(['defer', 'nursery', 'spawn', 'await', 'fn', 'let', 'mut', 'if', 'else', 'loop', 'break', 'continue', 'return', 'with', 'as'])
 

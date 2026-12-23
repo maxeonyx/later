@@ -4,24 +4,11 @@ This document tracks the implementation plan. It is updated as work progresses.
 
 ## Current Status
 
-**Phase 0: Project Setup** - COMPLETE
-**Specification Phase** - IN PROGRESS (major design revision underway)
-**Implementation Phase** - NOT STARTED
+The core runs: left to right with the implicit argument, blocks and `fn`, plain values and lists, `if` and `loop`, `await`, `defer`, `with error(e)` and `with cancel()`, `nursery` and `spawn`, `all` and `race`, and stopping. Before a program starts, it's checked that everything it puts out is put away on every way out of it. The page at https://maxeonyx.com/later/ runs it in WebAssembly.
 
-### Design Revision (2026-02-09)
+`examples/` is the specification. `cargo test` runs those the core covers, and stops each at every moment; the rest say what they're waiting for in `tests/e2e.rs`.
 
-A comprehensive design reconciliation was performed. Key changes:
-
-1. **Postfix juxtaposition replaces `|` pipe** — `5 double` means `double(5)`. No pipe character.
-2. **Implicit first argument** — functions have an implicit pipeline arg (from raro). Explicit params are for extra args only.
-3. **`{}` is always an object** — blocks after keywords use `{}` (keyword disambiguates). Standalone multi-statement expressions use `()`. Smart disambiguation may allow `{}` in some contexts.
-4. **Comments use `#`** — not `//`. The `#` system supports doc comments, block comments, headings, shebangs.
-5. **Allocation as an effect** — `alloc` effect for heap allocation. No-alloc code = no alloc effect.
-6. **Size taxonomy** — 2×2 matrix of known/unknown size × static/dynamic allocation.
-
-**All 332 existing tests need to be rewritten** to reflect the new postfix syntax and other changes.
-
-See `docs/DESIGN-REVIEW.md` for the full analysis of contradictions found and resolved.
+See `docs/DESIGN-REVIEW.md` for the contradictions found and resolved in February 2026.
 
 ## Design Decisions Log
 
@@ -57,82 +44,100 @@ Decisions made during design:
 
 ## Remaining Design Questions
 
-These need resolution before tests can be finalized:
+### What the running core does for now
 
-- **Handler syntax consolidation** — examples show 6+ different handler forms. Need one canonical grammar.
-- **Linear struct field access** — should `.field` borrow or move? Destructuring moves, dot access borrows?
-- **Linear list indexing** — random index access on linear lists: borrow or error? Need special iteration/destructuring.
-- **Defer capture semantics** — by value at defer time or by reference?
-- **Chained comparisons** — `1 < 2 < 3` expands to `(1 < 2) and (2 < 3)` — special syntax?
-- **`{ x }` ambiguity** — object shorthand or expression? Smart disambiguation rule needed.
-- **`as` for naming implicit arg** — `fn process { as x; x + 1 }` — confirm this is the mechanism.
-- **Postfix `.field` vs `.[n]`** — confirm index syntax uses `.[n]` not `[n]`.
+Each of these is the smallest answer that kept the vision's principles. They're Max's to change.
+
+**Stopping**
+
+- **Where can a stop land?** Only at an `await`, at each turn of a `loop`, each time a function comes back round to itself, and where a `nursery` waits for its children.
+- **What if a stop lands between `tap open` and its `defer`?** It can't. Words that put something out don't wait, so there's nowhere for it to land.
+- **What if a child's stopped before it's begun?** It still runs to its first wait, so whatever it was handed gets dealt with.
+- **What does a second stop do?** Nothing.
+- **Can tidying be stopped?** No. A stop waits for a `defer` or a `with cancel()` to finish, and so does an `await` on a word that puts something away, wherever it is.
+- **Can `with cancel()` refuse a stop?** No. Its body runs on the way out, and then the stop goes on.
+- **What if everyone's waiting for something that will never come?** The world that runs the program notices and stops it.
+
+**Children**
+
+- **Which goes first, a nursery's own `defer`s or its children?** The children. So what a nursery puts out stays out for as long as they might need it.
+- **What if a child fails?** Its siblings are stopped, and the nursery fails with what went wrong once they've all gone.
+- **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent can't put away until the nursery's done.
+- **Can a child be sent to a nursery that's shut?** Not from a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
+
+**When things go wrong**
+
+- **What if putting away fails?** Everything else is still put away. The first failure wins, the others are listed with it, and the parent's told.
+- **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. Only the last value of a block is handed on as it is.
+- **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, and any child.
+
+**What must be dealt with**
+
+- **What counts?** What a word puts out (`tap open`) until a word puts it away, and what a word gives (`matchbox strike`, `listen`) until something uses it up.
+- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it.
+- **Defer capture semantics**: a `defer` sees variables as they are when it runs. `defer_capture` says so and `many_defers` says otherwise.
+
+**Reading**
+
+- **`f(x, y)` and `x f(y)`**: the same. With as many values as names, each has its name; with one more, the first is the one that flows in.
+- **`as` for naming the implicit argument**: yes, `fn process { as x; x + 1 }`.
+- **Index**: `.[n]`, and a negative `n` counts from the end.
+- **`{ x }`**: a function, as in `[1, 2] map({ * 2 })`. `{ x: 1 }` reads as an object, and says they aren't built yet.
+- **Do functions need an `await`?** No. Only a word that takes a moment does, and it starts when it's awaited.
+- **Do neighbouring functions see each other?** Yes, all of them that are written together.
+
+### Still open
+
+- **`with cancel()` and `with error(e)` with the same body**: a transaction needs both, or being stopped leaves it neither committed nor rolled back. Should one handler cover every early way out?
+- **Handler syntax for effects of your own**: `examples/` shows six or more forms.
+- **Linear struct field access**: should `.field` borrow or move? Destructuring moves, dot access borrows?
+- **Linear list indexing**: random index access on linear lists: borrow or error? Need special iteration/destructuring.
+- **Chained comparisons**: `1 < 2 < 3` expands to `(1 < 2) and (2 < 3)`: special syntax?
 
 ## Phases
 
-### Phase 0: Project Setup ✓
-- [x] Initialize repo
-- [x] Create VISION.md
-- [x] Create PLAN.md
-- [x] Set up test infrastructure (E2E test harness)
-- [x] Create AGENTS.md with handover instructions
-
-### Phase 0.5: Design Revision (CURRENT)
-- [x] Comprehensive design review (`docs/DESIGN-REVIEW.md`)
-- [x] Resolve major contradictions
-- [x] Update VISION.md with postfix application, alloc effect, size taxonomy
-- [ ] Resolve remaining design questions (handler syntax, linear access, etc.)
-- [ ] Rewrite all 332 tests for new syntax
-- [ ] Rewrite all 332 example `.later` files for new syntax
-
 ### Phase 1: Basic Parsing & Interpretation
-- [ ] Lexer for basic tokens (numbers, identifiers, operators)
-- [ ] Kebab-case identifier support
-- [ ] Comments (`#`, `##`, `#*...*#`)
-- [ ] Basic expressions (literals, binary ops)
-- [ ] Postfix function application (juxtaposition)
-- [ ] Implicit first argument
-- [ ] Booleans and comparisons
-- [ ] `let` bindings with `mut`
-- [ ] `as` inline bindings
-- [ ] `fn` definitions (implicit first arg, explicit extra params)
-- [ ] Object literals `{ key: value }` (always object, never block)
-- [ ] List literals `[a, b, c]`
-- [ ] Postfix field access `.field`, index `.[n]`
-- [ ] Spread operators `...`
-- [ ] Control flow (`if`/`else`, `loop`, `break`, `continue`)
+- [x] Numbers, text with `{}` in it, identifiers (kebab-case), operators
+- [x] Comments (`#`, `##`, `#*...*#`)
+- [x] Postfix function application (juxtaposition), and the implicit first argument
+- [x] Booleans and comparisons
+- [x] `let` bindings with `mut`, and `as` inline bindings
+- [x] `fn` definitions (implicit first arg, explicit extra params)
+- [x] List literals `[a, b, c]`, index `.[n]`, spread `...`
+- [x] Control flow (`if`/`else`, `loop`, `break`, `continue`)
+- [x] `()` for multi-statement expressions
+- [ ] Floats
+- [ ] Object literals `{ key: value }`, and postfix field access `.field`
 - [ ] Pattern matching in `let` and function params
-- [ ] `()` for multi-statement expressions
-- [ ] Trailing commas
 
 ### Phase 2: Linear Type Checking
-- [ ] Track ownership of values
+- [x] Track ownership of values
 - [ ] Linearity hierarchy (linear, affine+drop, copyable)
-- [ ] Error on unused linear values
-- [ ] Error on use-after-consume
-- [ ] Conditional consumption (must consume in all branches)
+- [x] Error on unused linear values
+- [x] Error on use-after-consume
+- [x] Conditional consumption (must consume in all branches)
 - [ ] Linear values in structs — dot access borrows, destructuring moves
-- [ ] Linear values through functions (transfer, return)
+- [x] Linear values through functions (transfer, return)
 - [ ] Wildcard pattern `_` for discarding
 - [ ] Borrowing syntax (`&`) and semantics
 - [ ] Borrow lifetime tracking
 
 ### Phase 3: Closures
-- [ ] Variable capture
-- [ ] Mutable capture
-- [ ] Linear capture restriction
+- [x] Variable capture
+- [x] Mutable capture
+- [x] Linear capture restriction
 - [ ] Borrow capture
 
 ### Phase 4: Recursion
-- [ ] Self-recursion
-- [ ] Mutual recursion (forward references)
+- [x] Self-recursion
+- [x] Mutual recursion (forward references)
 
 ### Phase 5: Cancellation Infrastructure
 - [ ] Thread-local cancellation flag
 - [ ] Cancellation point insertion
 - [ ] Cancellation effect type
-- [ ] Cleanup on cancellation (`defer`)
-- [ ] Cleanup ordering (reverse acquisition)
+- [x] Cleanup on cancellation (`defer`)
+- [x] Cleanup ordering (reverse acquisition)
 
 ### Phase 6: Effect System
 - [ ] `symbol()` built-in
@@ -140,27 +145,27 @@ These need resolution before tests can be finalized:
 - [ ] Effect invocation (function-call style)
 - [ ] `handle` expression
 - [ ] `resume` for resumption
-- [ ] `?` postfix error propagation
+- [x] `?` postfix error propagation
 - [ ] Effect propagation (unhandled effects = compile error)
 - [ ] Multiple handlers
 - [ ] Nested handlers (shadowing)
 - [ ] Built-in effects: panic, error, cancel, alloc
 
 ### Phase 7: Structured Concurrency
-- [ ] `spawn` expression
-- [ ] Task hierarchy tracking
-- [ ] `await` (postfix)
-- [ ] `all` combinator (postfix)
-- [ ] `race` combinator (postfix)
+- [x] `spawn` expression
+- [x] Task hierarchy tracking
+- [x] `await` (postfix)
+- [x] `all` combinator (postfix)
+- [x] `race` combinator (postfix)
 - [ ] Timeout pattern
-- [ ] Cancellation propagation to children
-- [ ] Task owns linear resources
+- [x] Cancellation propagation to children
+- [x] Task owns linear resources
 
 ### Phase 8: Fallible Cleanup
-- [ ] Cleanup can raise effects
-- [ ] Cleanup failure handling
+- [x] Cleanup can raise effects
+- [x] Cleanup failure handling
 - [ ] Cleanup retry pattern
-- [ ] Cleanup during cancellation completes
+- [x] Cleanup during cancellation completes
 
 ### Phase 9: Memory & Allocation
 - [ ] `alloc` effect
