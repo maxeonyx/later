@@ -1,0 +1,21 @@
+light on
+defer { light off }
+
+nursery {
+  spawn {
+    tap open
+    defer { tap close await }
+    kettle fill await
+  }
+  spawn {
+    let flame = matchbox strike
+    ring light(flame)
+    defer { ring off await }
+    soup warm await
+  }
+  spawn {
+    fridge open
+    defer { fridge close await }
+    milk find await
+  }
+}
