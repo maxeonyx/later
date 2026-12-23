@@ -95,11 +95,30 @@ function land(high) {
 // Everything's made of triangles, each with what it's painted as
 
 const PAINTS = { ground: 0, boards: 1, iron: 2, trim: 3, leaf: 4, glass: 5, wood: 6, brick: 7 }
-const STRIDE = 11
+
+/** Numbers for the graphics card, as many as it takes. */
+class Numbers {
+  data = new Float32Array(1 << 16)
+  size = 0
+
+  /** Where the next `count` of them go. */
+  take(count) {
+    if (this.size + count > this.data.length) {
+      const more = new Float32Array(this.data.length * 2)
+      more.set(this.data)
+      this.data = more
+    }
+    this.size += count
+    return this.size - count
+  }
+
+  get all() {
+    return this.data.subarray(0, this.size)
+  }
+}
 
 class Shape {
-  #data = new Float32Array(1 << 18)
-  size = 0
+  #points = new Numbers()
   /** Where what's built next goes: a place, and which way it faces. */
   place = { at: [0, 0, 0], turn: 0 }
 
@@ -114,13 +133,18 @@ class Shape {
   }
 
   point(at, normal, u, v, paint, tone, seed = 0) {
-    if (this.size + STRIDE > this.#data.length) {
-      const more = new Float32Array(this.#data.length * 2)
-      more.set(this.#data)
-      this.#data = more
-    }
-    this.#data.set([at[0], at[1], at[2], normal[0], normal[1], normal[2], u, v, paint, tone, seed], this.size)
-    this.size += STRIDE
+    const i = this.#points.take(11), { data } = this.#points
+    data[i] = at[0]
+    data[i + 1] = at[1]
+    data[i + 2] = at[2]
+    data[i + 3] = normal[0]
+    data[i + 4] = normal[1]
+    data[i + 5] = normal[2]
+    data[i + 6] = u
+    data[i + 7] = v
+    data[i + 8] = paint
+    data[i + 9] = tone
+    data[i + 10] = seed
   }
 
   /** Corners go round. The picture on it runs along the first side, and up the last. */
@@ -145,8 +169,23 @@ class Shape {
     this.face([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], paint, tone, { seed })
   }
 
+  /** Something made before, set down here at another size. */
+  stamp(made, size) {
+    const { at, turn } = this.place, c = Math.cos(turn), s = Math.sin(turn)
+    const start = this.#points.take(made.length), { data } = this.#points
+    data.set(made, start)
+    for (let i = start; i < start + made.length; i += 11) {
+      const x = data[i] * size, z = data[i + 2] * size, nx = data[i + 3], nz = data[i + 5]
+      data[i] = at[0] + x * c + z * s
+      data[i + 1] = at[1] + data[i + 1] * size
+      data[i + 2] = at[2] - x * s + z * c
+      data[i + 3] = nx * c + nz * s
+      data[i + 5] = -nx * s + nz * c
+    }
+  }
+
   get data() {
-    return this.#data.subarray(0, this.size)
+    return this.#points.all
   }
 }
 
@@ -186,7 +225,7 @@ function opening(shape, { x, y, z, wide, high, frame = 0.13, bars = [1, 1] }) {
 }
 
 /** One cottage, and where its lights are. */
-function cottage(shape, hill, site, pane, roll) {
+function cottage(shape, plant, hill, site, pane, roll) {
   const { boards, iron, trim, wood, brick } = PAINTS
   const wide = roll(7.4, 8.6), deep = roll(4.6, 5.3), walls = 3.2, seed = roll()
   const kind = ['side', 'front', 'villa', 'villa', 'front'][Math.floor(roll(0, 5))]
@@ -251,10 +290,10 @@ function cottage(shape, hill, site, pane, roll) {
     shape.box([x - 0.13, walls + rise + 1.1, -0.72], [x + 0.13, walls + rise + 1.5, -0.46], brick, 0.2, seed)
   }
 
-  const stoop = (kind === 'villa' ? glassZ : front) + 0.1
-  if (kind !== 'villa') shape.box([doorX - 0.8, -0.16, front], [doorX + 0.8, 0, front + 1.1], wood, 0.8)
-  const top = kind === 'villa' ? stoop : front + 1.1
-  steps(shape, hill, doorX, top, site)
+  const edge = kind === 'villa' ? glassZ + 0.1 : front
+  shape.box([doorX - 0.75, -0.16, edge], [doorX + 0.75, 0, edge + 1], wood, 0.8)
+  for (const x of [doorX - 0.67, doorX + 0.67]) shape.box([x - 0.06, foot, edge + 0.84], [x + 0.06, 0, edge + 0.96], wood, 0.7)
+  const gate = steps(shape, hill, doorX, edge)
 
   const world = point => shape.world(point)
   const lit = {
@@ -265,56 +304,49 @@ function cottage(shape, hill, site, pane, roll) {
     over: [[-0.5, 2.08], [0.5, 2.08], [0.5, 2.5], [-0.5, 2.5]].map(([x, y]) => world([doorX + x, y, front + 0.04])),
     door: world([doorX - Math.sign(doorX) * 1, 0, front + 0.3]),
   }
-  garden(shape, hill, site, { l, r, front: glassZ, windowX, doorX }, roll)
+  garden(shape, plant, hill, site, { l, r, front: glassZ, windowX, doorX, gate }, roll)
   return lit
 }
 
-/** Down from the door to the lane. */
-function steps(shape, hill, x, z, site) {
-  const { wood } = PAINTS
-  const lane = Math.round(site.q) - 0.33
-  let to = z
-  for (; to < z + 9; to += 0.25) {
-    const [wx, , wz] = shape.world([x, 0, to])
-    if (hill.rows(wx, wz) < lane) break
-  }
-  const [wx, , wz] = shape.world([x, 0, to])
-  const drop = shape.place.at[1] - hill.on(wx, wz)
-  const count = Math.max(3, Math.round(drop / 0.24)), wide = 0.62
+/** Down from the door along the front of the house, on the window's side, and where they reach the ground. */
+function steps(shape, hill, door, z) {
+  const { wood } = PAINTS, way = -Math.sign(door), from = door + way * 0.75, near = z + 0.95
+  const ground = x => { const [wx, , wz] = shape.world([x, 0, z + 0.5]); return hill.on(wx, wz) - shape.place.at[1] }
+  let long = 0.6
+  while (long < 5 && -ground(from + way * long) > long * 0.92) long += 0.15
+  const drop = -ground(from + way * long), count = Math.max(2, Math.round(drop / 0.21))
+  const x = t => from + way * long * t
   for (let i = 0; i < count; i++) {
-    const y = -drop * (i + 1) / count, near = mix(z, to, (i + 1) / count), far = mix(z, to, i / count)
-    shape.face([[x - wide, y, near], [x + wide, y, near], [x + wide, y, far - 0.05], [x - wide, y, far - 0.05]], wood, 1)
-    shape.face([[x - wide, y - drop / count, near], [x + wide, y - drop / count, near], [x + wide, y, near], [x - wide, y, near]], wood, 0.15)
+    const y = -drop * (i + 1) / count, a = Math.min(x(i / count), x((i + 1.25) / count)), b = Math.max(x(i / count), x((i + 1.25) / count))
+    shape.box([a, y - 0.05, z + 0.06], [b, y, near], wood, 1)
   }
-  for (const side of [-1, 1]) {
-    const at = x + side * wide
-    for (const up of [0.92]) {
-      shape.face([[at, up - 0.09, z], [at, -drop + up - 0.09, to], [at, -drop + up, to], [at, up, z]], wood, 0.95)
-      shape.face([[at - 0.05, up, z], [at + 0.05, up, z], [at + 0.05, -drop + up, to], [at - 0.05, -drop + up, to]], wood, 0.95)
-    }
-    const posts = Math.max(2, Math.round((to - z) / 1.5))
-    for (let i = 0; i <= posts; i++) {
-      const y = -drop * i / posts, near = mix(z, to, i / posts)
-      shape.box([at - 0.05, y - 0.3, near - 0.05], [at + 0.05, y + 0.92, near + 0.05], wood, 0.95)
-    }
+  for (const at of [z + 0.04, near]) {
+    const slope = (y0, y1) => [[x(0), y0, at], [x(1), y0 - drop, at], [x(1), y1 - drop, at], [x(0), y1, at]]
+    const how = { normal: [0, 0, 1] }
+    shape.face(slope(-0.42, -0.14), wood, 0.6, how)
+    shape.face(slope(0.84, 0.93), wood, 0.95, how)
+    shape.face([[x(0), 0.93, at - 0.08], [x(1), 0.93 - drop, at - 0.08], [x(1), 0.93 - drop, at], [x(0), 0.93, at]], wood, 0.95, { normal: [0, 1, 0] })
+    const posts = Math.max(1, Math.round(long / 1.1))
+    for (let i = 0; i <= posts; i++) shape.box([x(i / posts) - 0.04, -drop * i / posts - 0.4, at - 0.08], [x(i / posts) + 0.04, -drop * i / posts + 0.9, at], wood, 0.95)
   }
+  return x(1)
 }
 
 /** What's round the house. Nothing tall goes in front of the window. */
-function garden(shape, hill, site, { l, r, front, windowX, doorX }, roll) {
+function garden(shape, plant, hill, site, { l, r, front, windowX, doorX, gate }, roll) {
   const { trim, wood } = PAINTS
   const row = Math.round(site.q), house = shape.place
   const ground = (x, z) => { const [wx, , wz] = shape.world([x, 0, z]); return [wx, hill.on(wx, wz), wz] }
-  const planted = (x, z, plant) => {
+  const put = (x, z, make) => {
     shape.place = { at: ground(x, z), turn: roll(0, 6.3) }
-    plant()
+    make()
     shape.place = house
   }
   if (roll() < 0.6) {
     // A fence along the lane, with a gap for the steps.
     const pale = roll() < 0.6
     for (let x = l - 1.2; x < r + 1.2; x += 0.42) {
-      if (Math.abs(x - doorX) < 0.85) continue
+      if (Math.abs(x - gate) < 0.8) continue
       const [wx] = shape.world([x, 0, front + 2]), q = row - 0.29
       shape.place = { at: hill.point(wx, q), turn: house.turn }
       if (pale) shape.box([-0.11, -0.2, -0.03], [0.11, 0.95, 0.03], trim, 0.9)
@@ -327,16 +359,16 @@ function garden(shape, hill, site, { l, r, front, windowX, doorX }, roll) {
   }
   for (let i = 0; i < 5; i++) {
     const x = roll(l - 1, r + 1)
-    if (Math.abs(x - doorX) > 1.2) planted(x, front + roll(0.5, 1.6), () => bush(shape, roll(0.35, 0.65), roll))
+    if (Math.abs(x - doorX) > 1.2) put(x, front + roll(0.5, 1.6), () => plant(shape, 'bush', roll(0.35, 0.65)))
   }
-  if (roll() < 0.7) planted(doorX + Math.sign(doorX) * 1.5, front + 1.2, () => flax(shape, roll(0.9, 1.3), roll))
+  if (roll() < 0.7) put(doorX + Math.sign(doorX) * 1.5, front + 1.2, () => plant(shape, 'flax', roll(0.9, 1.3)))
   const free = -Math.sign(windowX)
   const choice = roll()
-  if (choice < 0.42) planted((free < 0 ? l : r) + free * roll(1, 1.7), roll(-1, 1.4), () => cabbageTree(shape, roll(4.4, 6.6), roll))
-  else if (choice < 0.6) planted((free < 0 ? l : r) + free * 1.5, roll(-2, -0.5), () => tree(shape, roll(3.6, 5), roll))
+  if (choice < 0.42) put((free < 0 ? l : r) + free * roll(1, 1.7), roll(-1, 1.4), () => plant(shape, 'cabbageTree', roll(4.4, 6.6)))
+  else if (choice < 0.6) put((free < 0 ? l : r) + free * 1.5, roll(-2, -0.5), () => plant(shape, 'tree', roll(3.6, 5)))
   else if (choice < 0.72) {
     // Somewhere to hang the washing.
-    planted((free < 0 ? l : r) + free * 1.9, 0.6, () => {
+    put((free < 0 ? l : r) + free * 1.9, 0.6, () => {
       shape.box([-0.05, -0.3, -0.05], [0.05, 2.3, 0.05], trim, 0.5)
       for (let i = 0; i < 4; i++) {
         shape.place.turn += Math.PI / 2
@@ -345,7 +377,7 @@ function garden(shape, hill, site, { l, r, front, windowX, doorX }, roll) {
       }
     })
   } else if (choice < 0.84) {
-    planted((free < 0 ? l : r) + free * 1.2, -0.6, () => {
+    put((free < 0 ? l : r) + free * 1.2, -0.6, () => {
       for (let i = 0; i < 12; i++) {
         const a = i / 12 * Math.PI * 2, b = (i + 1) / 12 * Math.PI * 2, R = 0.95
         const p = [Math.sin(a) * R, Math.cos(a) * R], n = [Math.sin(b) * R, Math.cos(b) * R]
@@ -362,8 +394,8 @@ const around = roll => { const up = roll(-1, 1), a = roll(0, 6.283), s = Math.sq
 
 /** A blade from `at`, lit as if it were part of something round. */
 function blade(shape, at, way, length, wide, tone, normal) {
-  const across = unit(cross(way, Math.abs(way[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]))
-  shape.face([add(at, across, -wide), add(at, across, wide), add(at, way, length)], PAINTS.leaf, tone, { normal })
+  const across = unit(cross(way, Math.abs(way[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0])), facing = shape.facing(normal)
+  for (const point of [add(at, across, -wide), add(at, across, wide), add(at, way, length)]) shape.point(shape.world(point), facing, 0, 0, PAINTS.leaf, tone)
 }
 
 /** Leaves over the outside of something round, thicker on top. */
@@ -426,6 +458,17 @@ function macrocarpa(shape, high, roll) {
   }
 }
 
+/** A few of each plant, grown once, to be set out many times over. */
+function nursery(roll) {
+  const several = (count, size, grow) => ({ size, made: Array.from({ length: count }, () => {
+    const shape = new Shape()
+    grow(shape, size, roll)
+    return shape.data
+  }) })
+  const beds = { bush: several(6, 0.8, bush), flax: several(4, 1.2, flax), cabbageTree: several(6, 5.5, cabbageTree), tree: several(5, 5.5, tree), macrocarpa: several(4, 9, macrocarpa) }
+  return (shape, kind, size) => shape.stamp(beds[kind].made[Math.floor(roll(0, beds[kind].made.length))], size / beds[kind].size)
+}
+
 // The whole place, for this many houses in a picture this shape
 
 function placed(high, aspect) {
@@ -448,7 +491,7 @@ function settle(count, aspect) {
     const roll = dice(7), sites = []
     for (let row = 1; row < high / 8; row++) {
       for (let i = -30; i <= 30; i++) {
-        const x = (i + (row % 2) * 0.5 + roll(-0.09, 0.09)) * GAP, q = row + roll(-0.05, 0.05), turn = roll(-0.34, 0.34), likes = roll(), empty = roll() < 0.13
+        const x = (i + (row % 2) * 0.5 + roll(-0.09, 0.09)) * GAP, q = row + roll(-0.02, 0.08), turn = roll(-0.34, 0.34), likes = roll(), empty = roll() < 0.13
         if (empty || Math.abs(x) > high * aspect * 0.7) continue
         const at = hill.point(x, q), [u, v] = seen(matrix, at)
         const side = 6.4 / high / aspect
@@ -465,7 +508,7 @@ function settle(count, aspect) {
 
 function build(count, aspect) {
   const place = settle(count, aspect), { hill, high, sites } = place
-  const shape = new Shape(), roll = dice(31)
+  const shape = new Shape(), roll = dice(31), plant = nursery(roll)
   const wide = high * Math.max(aspect, 1) * 0.5 + 40
 
   // The ground, with a line of points along every edge of every lane.
@@ -474,27 +517,19 @@ function build(count, aspect) {
   const qs = []
   for (let row = -4; row <= rows; row++) for (const level of levels) qs.push(row + level)
   const across = Math.ceil(wide * 2 / step)
-  const x = i => -wide + i * step
-  const corner = (i, q) => {
-    const at = hill.point(x(i), q), e = 0.3
-    const dx = hill.point(x(i) + e, q), dq = hill.point(x(i), q + 0.02)
-    return { at, normal: unit(cross(sub(dx, at), sub(dq, at))), q }
-  }
-  let below = null
-  for (const q of qs) {
-    const line = Array.from({ length: across + 1 }, (_, i) => corner(i, q))
-    if (below) {
-      for (let i = 0; i < across; i++) {
-        for (const { at, normal, q } of [below[i], below[i + 1], line[i + 1], below[i], line[i + 1], line[i]]) shape.point(at, normal, at[0], q, PAINTS.ground, 0)
-      }
+  const grid = qs.map(q => Array.from({ length: across + 1 }, (_, i) => hill.point(-wide + i * step, q)))
+  const upright = (i, j) => unit(cross(sub(grid[j][Math.min(i + 1, across)], grid[j][Math.min(i, across - 1)]), sub(grid[Math.min(j + 1, qs.length - 1)][i], grid[Math.min(j, qs.length - 2)][i])))
+  const normals = grid.map((line, j) => line.map((_, i) => upright(i, j)))
+  for (let j = 1; j < qs.length; j++) {
+    for (let i = 0; i < across; i++) {
+      for (const [x, y] of [[i, j - 1], [i + 1, j - 1], [i + 1, j], [i, j - 1], [i + 1, j], [i, j]]) shape.point(grid[y][x], normals[y][x], grid[y][x][0], qs[y], PAINTS.ground, 0)
     }
-    below = line
   }
 
   // Every window's the shape of the picture, so the picture was a window all along.
   const like = clamp(aspect, 0.72, 1.7), panes = { high: Math.sqrt(4.7 / like), wide: Math.sqrt(4.7 * like) }
   panes.sill = Math.min(0.85, 2.95 - panes.high)
-  const lights = sites.map(site => cottage(shape, hill, site, panes, roll))
+  const lights = sites.map(site => cottage(shape, plant, hill, site, panes, roll))
 
   const near = (x, q, side, front) => sites.some(site => Math.abs(site.x - x) < side && q - site.q > -front && q - site.q < 0.55)
   // Old trees along the top, and scrub on the banks.
@@ -502,7 +537,7 @@ function build(count, aspect) {
     const at = roll(-0.5, 0.5) * high * aspect, q = hill.top(at) / (RUN * SLOPE) - roll(0.1, 0.5)
     if (near(at, q, 9, 1.4)) continue
     shape.place = { at: hill.point(at, q), turn: roll(-0.5, 0.5) }
-    roll() < 0.62 ? macrocarpa(shape, roll(7, 11), roll) : cabbageTree(shape, roll(6, 8.5), roll)
+    roll() < 0.62 ? plant(shape, 'macrocarpa', roll(7, 11)) : plant(shape, 'cabbageTree', roll(6, 8.5))
   }
   const scrub = Math.min(420, high * high * aspect / 38)
   for (let i = 0; i < scrub; i++) {
@@ -510,10 +545,10 @@ function build(count, aspect) {
     if (q * RUN * SLOPE > hill.top(at) + 4 || near(at, q, 5, 0.3)) continue
     shape.place = { at: hill.point(at, q), turn: roll(0, 6) }
     const kind = roll(), open = !near(at, q, 7.5, 1.6)
-    if (kind < 0.2 && open) tree(shape, roll(4.5, 7.5), roll)
-    else if (kind < 0.3 && open) cabbageTree(shape, roll(4.5, 7), roll)
-    else if (kind < 0.42) flax(shape, roll(1.2, 1.9), roll)
-    else bush(shape, roll(0.5, 1.25), roll)
+    if (kind < 0.2 && open) plant(shape, 'tree', roll(4.5, 7.5))
+    else if (kind < 0.3 && open) plant(shape, 'cabbageTree', roll(4.5, 7))
+    else if (kind < 0.42) plant(shape, 'flax', roll(1.2, 1.9))
+    else plant(shape, 'bush', roll(0.5, 1.25))
   }
 
   return { ...place, count, aspect, panes, lights, shape: shape.data, water: lights.map((light, i) => trickle(hill, sites, sites[i], light.door, roll)) }
@@ -828,19 +863,29 @@ function compiled(gl, vertex, fragment) {
 
 /** The lights, and the water, as triangles: a place, where on it, and which house's it is. */
 function lights(place) {
-  const data = []
-  const put = (at, u, v, house, is, share) => data.push(at[0], at[1], at[2], u, v, house, is, share)
+  const numbers = new Numbers()
+  const put = (at, u, v, house, is, share) => {
+    const i = numbers.take(8), { data } = numbers
+    data[i] = at[0]
+    data[i + 1] = at[1]
+    data[i + 2] = at[2]
+    data[i + 3] = u
+    data[i + 4] = v
+    data[i + 5] = house
+    data[i + 6] = is
+    data[i + 7] = share
+  }
   const square = (corners, house, is, share) => {
     const at = [[0, 0], [1, 0], [1, 1], [0, 1]]
     for (const i of [0, 1, 2, 0, 2, 3]) put(corners[i], at[i][0], at[i][1], house, is, share)
   }
   place.water.forEach((path, house) => {
+    const wides = path.map((_, i) => {
+      const way = sub(path[Math.min(i + 1, path.length - 1)], path[Math.max(i - 1, 0)])
+      return add([0, 0, 0], unit(cross(way, [0, 0.6, 0.8])), 0.07 + 0.08 * noise(i * 0.3, house) ** 2 + 0.05 * spot2(i, house))
+    })
     for (let i = 1; i < path.length; i++) {
-      const wide = j => {
-        const way = sub(path[Math.min(j + 1, path.length - 1)], path[Math.max(j - 1, 0)])
-        return add([0, 0, 0], unit(cross(way, [0, 0.6, 0.8])), 0.07 + 0.08 * noise(j * 0.3, house) ** 2 + 0.05 * spot2(j, house))
-      }
-      const a = wide(i - 1), b = wide(i)
+      const a = wides[i - 1], b = wides[i]
       const corners = [[path[i - 1], a, 1, i - 1], [path[i - 1], a, -1, i - 1], [path[i], b, -1, i], [path[i], b, 1, i]]
       for (const j of [0, 1, 2, 0, 2, 3]) put(add(corners[j][0], corners[j][1], corners[j][2]), corners[j][2], corners[j][3] * 0.45, house, 3, 1)
     }
@@ -864,7 +909,7 @@ function lights(place) {
     const at = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
     for (const i of [0, 1, 2, 0, 2, 3]) put(light.middle, at[i][0], at[i][1], house, 1, place.panes.wide * 0.62)
   })
-  return new Float32Array(data)
+  return numbers.all
 }
 
 const SHADOW = 2048
@@ -1066,7 +1111,9 @@ export function hill(canvas) {
   canvas.addEventListener('webglcontextrestored', () => { paints = painter(gl); place = null })
 
   function at(count) {
-    const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1)
+    // While it's hidden it has no shape of its own, but whatever holds it does.
+    const box = canvas.clientWidth ? canvas : canvas.parentElement
+    const aspect = clamp(box.clientWidth / Math.max(box.clientHeight, 1), 0.4, 3)
     if (place?.count !== count || Math.abs(place.aspect - aspect) > 0.004) {
       place = build(count, aspect)
       paints.furnish(place)
@@ -1125,7 +1172,7 @@ export function hill(canvas) {
 
     /** The house by a point in the picture, or -1. */
     at(x, y, count) {
-      const { lights, matrix, aspect } = at(count), wide = canvas.clientWidth
+      const { lights, matrix, aspect } = at(count), wide = canvas.clientWidth || 390
       let best = -1, near = Math.max(26, wide * 0.045)
       lights.forEach(({ middle }, i) => {
         const [u, v] = seen(matrix, middle), off = Math.hypot(u - x, (v - y) / aspect) * wide
