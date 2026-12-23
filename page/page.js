@@ -424,10 +424,6 @@ function point() {
   $('hint').style.top = `${(((y0 + y1) / 2 - 0.5) / high + 0.5) * 100}%`
 }
 
-for (const canvas of [$('kitchen'), $('hill')]) {
-  // A phone takes the pictures away when it needs the room.
-  canvas.addEventListener('webglcontextlost', () => location.reload())
-}
 write(KITCHEN)
 requestAnimationFrame(frame)
 root.toggleAttribute('data-ready', true)

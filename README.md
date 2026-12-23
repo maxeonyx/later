@@ -28,7 +28,7 @@ Take out one of those `defer`s and it won't start:
 
 ```
 $ later kitchen.later
-line 6: If it's stopped here, nobody says `tap close`.
+line 7: If it's stopped here, nobody says `tap close`. (from line 6)
 ```
 
 It knows that before anything runs. It follows every way out of the program: every place a stop can land, everything that can go wrong, and every `break` and `return`.
