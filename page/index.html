@@ -11,8 +11,8 @@
 
 <main>
   <div id="stage">
-    <canvas id="kitchen"></canvas>
-    <canvas id="hill" hidden></canvas>
+    <canvas id="kitchen" role="img" aria-label="A kitchen"></canvas>
+    <canvas id="hill" role="img" aria-label="Houses on a hill" hidden></canvas>
     <div id="hint" hidden></div>
     <button id="away" type="button" aria-label="Every moment you could have stopped it" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 12 11l9 8" /><path class="houses" d="M11 9.5h2v2h-2zM6 14h2v2H6zM16 14h2v2h-2z" /></svg></button>
     <button id="mute" type="button" aria-pressed="false" aria-label="Quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path class="waves" d="M15 9.2a4 4 0 0 1 0 5.6M17.4 6.8a7.4 7.4 0 0 1 0 10.4" /></svg></button>
@@ -40,6 +40,13 @@
     </button>
   </div>
 </main>
+
+<script>
+  // The switch works from the moment you can see it. The rest is on its way.
+  document.getElementById('switch').addEventListener('pointerdown', event => {
+    if (!document.documentElement.hasAttribute('data-ready')) event.currentTarget.setAttribute('aria-checked', event.currentTarget.getAttribute('aria-checked') === 'false')
+  })
+</script>
 
 <script type="text/plain" id="wasm">{{WASM}}</script>
 <script type="text/plain" id="kitchen-later">{{KITCHEN}}</script>

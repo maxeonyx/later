@@ -15,6 +15,7 @@ html {
   --down: calc((100dvh - var(--stage) - 18px) / 22);
   --size: clamp(11px, min(var(--across) / 16.6, var(--down) / 1.14), 16px);
   --row: clamp(1.14 * var(--size), var(--down), 1.4 * var(--size));
+  --switch: clamp(112px, 24dvh - 14px, 160px);
 }
 body { height: 100%; overflow: hidden; font: var(--size)/var(--row) Fantasque, monospace; }
 [hidden] { display: none !important; }
@@ -40,6 +41,8 @@ main {
   -webkit-touch-callout: none;
 }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+html:not([data-ready]) #kitchen { opacity: 0; }
+#kitchen { transition: opacity 0.8s; }
 #stage button { position: absolute; top: max(4px, env(safe-area-inset-top)); width: 44px; height: 44px; color: #ffffff52; transition: color 0.3s; }
 #stage button:hover { color: #ffffffb0; }
 #stage svg { width: 22px; height: 22px; display: block; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
@@ -141,10 +144,10 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 #switch {
   flex: none;
   position: relative;
-  width: 108px;
-  height: 160px;
+  height: var(--switch);
+  aspect-ratio: 27 / 40;
   border-radius: 9px;
-  padding: 22px 28px 34px;
+  padding: calc(var(--switch) * 0.14) calc(var(--switch) * 0.175) calc(var(--switch) * 0.21);
   background:
     radial-gradient(70px 80px at 50% 32%, rgb(255 122 44 / calc((1 - var(--light)) * 0.2)), transparent),
     linear-gradient(168deg, color-mix(in oklab, #1a1d25, #f1e6d2 calc(var(--light) * 92%)), color-mix(in oklab, #0e1016, #b7a486 calc(var(--light) * 92%)));
@@ -188,9 +191,13 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 .refused .rocker::after { animation: flare 0.9s; }
 @keyframes refused { from { transform: scaleY(-1); } 70%, to { transform: none; } }
 @keyframes flare { from, 25% { opacity: 0.2; } 30%, 55% { opacity: 1; background: #ff4a2c; box-shadow: 0 0 14px 5px #ff4a2c, 0 0 60px 26px #ff3a1c80; } }
-.make { position: absolute; left: 0; right: 0; bottom: 10px; font-size: 13px; line-height: 14px; letter-spacing: 0.06em; color: color-mix(in oklab, #6f7a8d, #6d5f49 calc(var(--light) * 100%)); }
+.make { position: absolute; left: 0; right: 0; bottom: calc(var(--switch) * 0.065); font-size: 13px; line-height: 14px; letter-spacing: 0.06em; color: color-mix(in oklab, #6f7a8d, #6d5f49 calc(var(--light) * 100%)); }
 [data-not-later] .make { text-decoration: line-through #ff5b3c 2px; }
 
+@media (max-height: 600px) {
+  html { --stage: min(90vw, 52dvh); }
+  #side { gap: 10px; padding-bottom: 12px; }
+}
 @media (min-aspect-ratio: 1/1) {
   html { --size: 17px; --row: 23px; }
   main { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) max(340px, 27vw); }
@@ -202,6 +209,7 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 @media (min-aspect-ratio: 1/1) and (max-height: 520px) {
   html {
     --stage: min(100dvh * 10 / 9, 100vw - 390px);
+    --switch: 140px;
     --across: calc(100vw - var(--stage) - 176px);
     --down: calc((100dvh - 14px) / 22);
     --size: clamp(11px, min(var(--across) / 16.6, var(--down) / 1.14), 16px);

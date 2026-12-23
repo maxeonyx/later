@@ -26,12 +26,14 @@ const pencil = new Pencil($('strikes'), words => {
   change(words)
 })
 
+let sweeping
 /** The program's different now. One that's running is asked to stop, and tidies up. */
-function change(words) {
+function change(words, wait = 0) {
   retire()
   write(words)
   // On the hill, every house shows what that would do.
-  if (goingOut && program.reads) sweep(0.1)
+  clearTimeout(sweeping)
+  sweeping = setTimeout(() => { if (goingOut && program.reads) sweep(0.1) }, wait)
 }
 
 function write(words) {
@@ -57,7 +59,7 @@ function tell(message) {
 }
 
 text.addEventListener('focus', () => root.toggleAttribute('data-read', true))
-text.addEventListener('input', () => change(text.value))
+text.addEventListener('input', () => change(text.value, 400))
 $('back').addEventListener('click', () => change(KITCHEN))
 
 // The kitchen
@@ -80,6 +82,7 @@ function flick(on) {
 /** It rocks, and comes back. */
 function refuse() {
   noise.click(true)
+  noise.click(false, 0.13)
   root.classList.remove('refused')
   void root.offsetWidth
   root.classList.add('refused')
@@ -294,6 +297,7 @@ for (const kind of ['pointerup', 'pointercancel']) {
 let hint = null
 let clock = 0
 let last
+let frames = 0
 /** How long it's been since anything happened, and when to show that a line can be struck out. */
 let calm = 0
 let trace = 0
@@ -360,10 +364,19 @@ function frame(time) {
       if (lamp > 0 && one.house.light.glow === 0) noise.out(hillside.spot(at, others.length)[0] * 2 - 1)
     }
   }
-  noise.hear(house, { now: clock, dt, hill: ease(out) })
+  noise.hear(house, { dt, hill: ease(out), others: others.map(one => one.house) })
 
-  root.style.setProperty('--light', (house.light.glow * house.power * (1 - ease(out))).toFixed(3))
+  const light = (house.light.glow * house.power * (1 - ease(out))).toFixed(2)
+  if (light !== root.style.getPropertyValue('--light')) root.style.setProperty('--light', light)
   $('hill').hidden = out === 0
+  rest(dt)
+  point()
+  const printed = house.printed.slice(-4).join('\n')
+  if (printed !== $('printed').textContent) $('printed').textContent = printed
+  requestAnimationFrame(frame)
+
+  // Nobody minds if a still night flickers less.
+  if (calm > 8 && frames++ % 5 > 0 && !leaves()) return
   // Further out than this, the picture's lost in the window's own glow.
   if (ease(out) < 0.36) {
     draw({
@@ -372,19 +385,17 @@ function frame(time) {
     })
   }
   if (out > 0) hillside.draw({ houses: others.map((one, at) => (at === mine && !goingOut ? house : one.house).shows()), mine, out: ease(out), now: clock, inside: $('kitchen') })
-
-  rest(dt)
-  point()
-  $('printed').textContent = house.printed.slice(-4).join('\n')
-  requestAnimationFrame(frame)
 }
+
+/** Is anything on, here or on the hill? */
+const leaves = () => [house, ...goingOut ? others.map(one => one.house) : []].some(house => Object.values(house.shows()).some(shown => shown > 0))
 
 /** What happens when nothing does. */
 function rest(dt) {
   const still = !visit && (out === 0 || goingOut && swept > others.at(-1).at / SPEED + 1.5)
   calm = still ? calm + dt : 0
   if (calm === 0) trace = 1.2
-  if (returning && calm > (Object.values(house.shows()).some(shown => shown > 0) ? 2.6 : 1.2)) {
+  if (returning && calm > (leaves() ? 2.6 : 1.2)) {
     returning = false
     goingOut = true
   }
@@ -405,5 +416,12 @@ function point() {
   $('hint').style.top = `${(((y0 + y1) / 2 - 0.5) / high + 0.5) * 100}%`
 }
 
+for (const canvas of [$('kitchen'), $('hill')]) {
+  // A phone takes the pictures away when it needs the room.
+  canvas.addEventListener('webglcontextlost', () => location.reload())
+}
 write(KITCHEN)
 requestAnimationFrame(frame)
+root.toggleAttribute('data-ready', true)
+// It might have been pressed before all of this was here.
+if (lever.getAttribute('aria-checked') === 'true') begin()
