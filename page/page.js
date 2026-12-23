@@ -59,7 +59,15 @@ function tell(message) {
 }
 
 text.addEventListener('focus', () => root.toggleAttribute('data-read', true))
-text.addEventListener('input', () => change(text.value, 400))
+text.addEventListener('input', () => {
+  // Phones like to curl a quote.
+  const { value, selectionStart, selectionEnd } = text
+  if (/[“”]/.test(value)) {
+    text.value = value.replace(/[“”]/g, '"')
+    text.setSelectionRange(selectionStart, selectionEnd)
+  }
+  change(text.value, 400)
+})
 $('back').addEventListener('click', () => change(KITCHEN))
 
 // The kitchen
