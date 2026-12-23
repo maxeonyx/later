@@ -7,6 +7,6 @@ A programming language where cleanup is not an afterthought. It's Max's, and [do
 - `examples/` is his specification. `tests/e2e.rs` says what each should print, and an `#[ignore]` says what it's waiting for. When you build something, bring its examples to the current syntax and take their `#[ignore]`s away.
 - `tests/promise.rs` makes programs up and tries every stop with every failure on each. A change to `read.rs`, `check.rs` or `run.rs` isn't done until it has passed with `PROGRAMS=50000`.
 
-`cargo test` runs everything. `cargo run -- examples/NAME.later` runs a program, and `--every-moment` stops it everywhere it can be stopped.
+`cargo test` runs everything. `cargo run -- examples/NAME.later` runs a program, and `--every-moment` stops it at each moment it could be stopped, up to 10,000.
 
 [docs/PLAN.md](docs/PLAN.md) says what's built, and what the running core does where the design is still open. [docs/TODO.md](docs/TODO.md) says what's next.

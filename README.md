@@ -37,7 +37,7 @@ It knows that before anything runs. It follows every way out of the program: eve
 
 ```bash
 cargo run -- examples/serve.later                  # runs it, in a world with its own clock
-cargo run -- examples/serve.later --every-moment   # stops it at each moment there is, and says what was left out
+cargo run -- examples/serve.later --every-moment   # stops it at each moment it could be (up to 10,000), and says what was left out
 cargo test
 ```
 
