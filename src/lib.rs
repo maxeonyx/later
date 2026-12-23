@@ -9,6 +9,7 @@ mod check;
 mod env;
 pub mod fault;
 mod read;
+#[cfg(target_arch = "wasm32")]
 mod page;
 pub mod run;
 mod tree;
