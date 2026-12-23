@@ -134,20 +134,60 @@ fn a_message_says_what_to_write() {
         ("let match = 1", "`match` already means something, so it can't be a name.", "let the-match = 1"),
         ("tap open\ndefer { tap close }", "This takes a moment, and nobody's waiting for it. It needs an `await`.", "tap open\ndefer { tap close await }"),
         ("light on\nprint(1)", "Nobody ever says `light off`.", "light on\ndefer { light off }\nprint(1)"),
+        ("fn _ { 1 }", "`_` is for what you don't want, so a function can't have it for a name.", "fn one { 1 }"),
+        ("print(\"{}\")", "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`.", "print(\"\\{\\}\")"),
         (
             "let flame = matchbox strike\nfn light-it() { ring light(flame) }",
             "A function can be kept, or used twice, so it can't hold on to the flame.",
             "let flame = matchbox strike\nfn light-it(flame) { flame blow-out }\nlight-it(flame)",
         ),
     ];
-    let trouble = |text: &str| -> Vec<String> {
-        let faults = later::read(text).and_then(|program| later::check(&program)).err().unwrap_or_default();
-        faults.into_iter().map(|fault| fault.message).collect()
-    };
     for (wrong, says, right) in all {
-        let said = trouble(wrong);
-        assert!(said.iter().any(|said| said == says), "{wrong}\nsays {said:?}");
-        assert_eq!(trouble(right), [""; 0], "{right}");
+        let said = faults(wrong);
+        assert!(said.iter().any(|fault| fault.message == says), "{wrong}\nsays {said:?}");
+        assert_eq!(faults(right), [], "{right}");
+    }
+}
+
+fn faults(text: &str) -> Vec<later::Fault> {
+    later::read(text).and_then(|program| later::check(&program)).err().unwrap_or_default()
+}
+
+/// In a nursery, it's the first line where it would happen, and its `}` is where it waits for the children.
+#[test]
+fn a_message_is_about_the_right_line() {
+    let all = [
+        (
+            "nursery {\ntap open\nprint(1)\nkettle fill await\ntap close await\n}",
+            "line 4: If it's stopped here, nobody says `tap close`. (from line 2)",
+        ),
+        (
+            "light on\nnursery {\nspawn { milk find await }\nkettle fill await\n}\nlight off",
+            "line 4: If it's stopped here, nobody says `light off`. (from line 1)",
+        ),
+        (
+            "light on\nnursery {\nspawn { milk find await }\n}\nlight off",
+            "line 4: If it's stopped here, nobody says `light off`. (from line 1)",
+        ),
+    ];
+    for (text, says) in all {
+        let said: Vec<String> = faults(text).iter().map(|fault| fault.show(text)).collect();
+        assert_eq!(said, [says], "{text}");
+    }
+}
+
+/// Each of these once went on for ever, or was too much for the stack.
+#[test]
+fn what_is_too_much_is_refused() {
+    let twice = "fn f(n, g) { if n == 0 { g() } else { f(n - 1, { g() }); f(n - 1, { g() }) } }\nf(1, { 1 })";
+    let refused = [
+        (twice.into(), "There are too many ways through this for me to follow."),
+        ("defer { nil }\n".repeat(3000), "I can only keep 100 of these for the end of one block."),
+        ("\"{".repeat(100_000), "This is nested too deep for me."),
+        (format!("print{}", "()".repeat(3000)), "This is nested too deep for me."),
+    ];
+    for (text, says) in refused {
+        assert_eq!(faults(&text).first().map(|fault| &*fault.message), Some(says));
     }
 }
 
@@ -2529,6 +2569,11 @@ fn test_many_ways() {
 #[test]
 fn test_too_big() {
     expect_error("too_big.later", "This got too big for me.");
+}
+
+#[test]
+fn test_too_deep() {
+    expect_error("too_deep.later", "This got too big for me.");
 }
 
 #[test]

@@ -1,0 +1,3 @@
+# Error: a list in a list, for ever
+let mut box = []
+loop { box = [box] }

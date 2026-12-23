@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::env::{Env, Found};
 use crate::fault::Span;
 use crate::tree::{Act, Block, Catches, Does, Expr, Function, Kind, Operator, With};
-use crate::value::{Closure, End, Failure, Handle, MOST, TOO_BIG, Thing, Value, Wait, written};
+use crate::value::{Closure, End, Failure, Handle, List, Thing, Value, Wait, written};
 use crate::words::{self, Leaves, Word};
 use crate::{PRELUDE, Program};
 
@@ -120,7 +120,7 @@ enum Frame {
     If { then: Rc<Block>, otherwise: Option<Rc<Block>>, here: Here, span: Span },
     Act { expr: Rc<Expr>, got: Vec<Value>, here: Here },
     /// `all` or `race`, and what each child came back with.
-    Together { children: Children, first: usize, results: Vec<Option<Value>>, race: Option<Race> },
+    Together { children: Children, first: usize, results: Vec<Option<Value>>, race: Option<Race>, span: Span },
 }
 
 /// The tasks in a race. The first to finish stops the rest.
@@ -548,7 +548,7 @@ impl Machine {
             children.failed(failure);
         }
         let mut losers = Race::new();
-        if let (Frame::Together { children, first, results, race }, End::Done(value)) = (frame, end) {
+        if let (Frame::Together { children, first, results, race, .. }, End::Done(value)) = (frame, end) {
             // The first of a race stops the others. Any of them that finishes anyway is too late.
             if race.is_none() || results.iter().all(Option::is_none) {
                 results[id - *first] = Some(value);
@@ -581,13 +581,16 @@ impl Machine {
                 }
             }
             Frame::Together { children, .. } if children.here == 0 => {
-                let Some(Frame::Together { children, results, race, .. }) = task.frames.pop() else { return };
+                let Some(Frame::Together { children, results, race, span, .. }) = task.frames.pop() else { return };
                 let winner = results.iter().flatten().next().cloned();
                 let next = match (children.failure, winner) {
                     (Some(failure), _) => Next::Leave(Exit::Failed(failure)),
                     (None, Some(winner)) if race.is_some() => Next::Give(winner),
                     _ if results.iter().any(Option::is_none) => Next::Leave(Exit::Stopped),
-                    _ => Next::Give(Value::List(Rc::new(results.into_iter().flatten().collect()))),
+                    _ => match List::new(results.into_iter().flatten().collect()) {
+                        Ok(list) => Next::Give(Value::List(Rc::new(list))),
+                        Err(message) => Next::Leave(Exit::Failed(failure(task, span, message))),
+                    },
                 };
                 task.state = State::Ready(next);
             }
@@ -657,7 +660,7 @@ impl Machine {
                 let from_end = if *at < 0 { count as i64 } else { 0 };
                 let found = at.checked_add(from_end).and_then(|at| usize::try_from(at).ok());
                 let value = found.and_then(|at| match &got[0] {
-                    Value::List(items) => items.get(at).cloned(),
+                    Value::List(list) => list.items.get(at).cloned(),
                     Value::Text(text) => text.chars().nth(at).map(|letter| Value::Text(letter.to_string().into())),
                     _ => None,
                 });
@@ -670,12 +673,15 @@ impl Machine {
                 let mut items = Vec::new();
                 for (value, spread) in got.into_iter().zip(spread) {
                     match value {
-                        Value::List(inner) if *spread => items.extend(inner.iter().cloned()),
+                        Value::List(inner) if *spread => items.extend(inner.items.iter().cloned()),
                         other if *spread => return fail(task, span, format!("`...` needs a list, and this is {}.", other.sort())),
                         value => items.push(value),
                     }
                 }
-                if items.len() > MOST { fail(task, span, TOO_BIG) } else { give(Value::List(Rc::new(items))) }
+                match List::new(items) {
+                    Ok(list) => give(Value::List(Rc::new(list))),
+                    Err(message) => fail(task, span, message),
+                }
             }
             Act::Join => match written(&got) {
                 Ok(text) => give(Value::Text(text.into())),
@@ -704,10 +710,10 @@ impl Machine {
                     if stoppable && stopping { ready(Next::Leave(Exit::Stopped)) } else { self.say(task, word, *to, args, *span, stoppable) }
                 }
                 Wait::All(_) | Wait::Race(_) if stopping => ready(Next::Leave(Exit::Stopped)),
-                Wait::All(items) if items.is_empty() => ready(Next::Give(Value::List(items.clone()))),
-                Wait::Race(items) if items.is_empty() => fail(task, span, "Nobody's in this race."),
-                Wait::All(items) => self.together(task, items, false, span),
-                Wait::Race(items) => self.together(task, items, true, span),
+                Wait::All(list) if list.items.is_empty() => ready(Next::Give(Value::List(list.clone()))),
+                Wait::Race(list) if list.items.is_empty() => fail(task, span, "Nobody's in this race."),
+                Wait::All(list) => self.together(task, &list.items, false, span),
+                Wait::Race(list) => self.together(task, &list.items, true, span),
             },
             Value::Task(handle) => {
                 let end = handle.end.borrow().clone();
@@ -721,12 +727,12 @@ impl Machine {
         }
     }
 
-    fn together(&mut self, task: &mut Task, items: &Rc<Vec<Value>>, race: bool, span: Span) -> State {
+    fn together(&mut self, task: &mut Task, items: &[Value], race: bool, span: Span) -> State {
         let depth = task.frames.len();
         let children = Children { here: items.len(), ..Children::default() };
         let tasks = || items.iter().filter_map(|item| if let Value::Task(handle) = item { Some(handle.id) } else { None }).collect();
         let race = race.then(tasks);
-        task.frames.push(Frame::Together { children, first: self.count, results: vec![None; items.len()], race });
+        task.frames.push(Frame::Together { children, first: self.count, results: vec![None; items.len()], race, span });
         for item in items.iter() {
             let await_it = Rc::new(Expr { span, kind: Kind::Act(Act::Await, vec![Rc::new(Expr { span, kind: Kind::Nil })]) });
             let mut child = Task::new(Some((task.handle.id, depth)), self.count, Next::Give(item.clone()));
@@ -901,7 +907,7 @@ enum Built {
 /// How many things a list has in it, or letters some text has.
 fn count(value: &Value) -> Option<usize> {
     match value {
-        Value::List(items) => Some(items.len()),
+        Value::List(list) => Some(list.items.len()),
         Value::Text(text) => Some(text.chars().count()),
         _ => None,
     }
@@ -912,17 +918,16 @@ fn built_in(name: &str, args: &mut Vec<Value>) -> Result<Built, String> {
         ("len", [value]) if count(value).is_some() => Value::Int(count(value).unwrap_or(0) as i64),
         ("append", [Value::List(_), _]) => {
             let item = args.pop().expect("there are two");
-            let Some(Value::List(mut items)) = args.pop() else { unreachable!("it was a list just now") };
-            Rc::make_mut(&mut items).push(item);
-            Value::List(items)
+            let Some(Value::List(list)) = args.pop() else { unreachable!("it was a list just now") };
+            Value::List(Rc::new(Rc::unwrap_or_clone(list).append(item)?))
         }
-        ("join", [Value::List(items), Value::Text(between)]) => {
+        ("join", [Value::List(list), Value::Text(between)]) => {
             let between = Value::Text(between.clone());
-            Value::Text(written(items.iter().flat_map(|item| [&between, item]).skip(1))?.into())
+            Value::Text(written(list.items.iter().flat_map(|item| [&between, item]).skip(1))?.into())
         }
         ("to-string", [value]) => Value::Text(written([value])?.into()),
-        ("all", [Value::List(items)]) => Value::Wait(Rc::new(Wait::All(items.clone()))),
-        ("race", [Value::List(items)]) => Value::Wait(Rc::new(Wait::Race(items.clone()))),
+        ("all", [Value::List(list)]) => Value::Wait(Rc::new(Wait::All(list.clone()))),
+        ("race", [Value::List(list)]) => Value::Wait(Rc::new(Wait::Race(list.clone()))),
         ("cancel", [Value::Task(handle)]) => return Ok(Built::Cancel(handle.clone())),
         ("throw", [Value::Failure(failure)]) => return Ok(Built::Throw(failure.clone())),
         _ => {

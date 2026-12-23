@@ -16,6 +16,9 @@ use crate::{PRELUDE, Program};
 
 /// More ways through than this, and it says so rather than going on.
 const MOST_WAYS: usize = 300;
+const TOO_MANY: &str = "There are too many ways through this for me to follow.";
+/// As many things as it'll look at before it says so. A program of 2,000 lines needs a tenth of this.
+const PATIENCE: usize = 100_000;
 const DEEPEST: usize = 40;
 const TOO_DEEP: &str = "The calls here go too deep for me to follow.";
 
@@ -123,7 +126,8 @@ struct Ways(BTreeMap<(Way, State), Span>);
 
 impl Ways {
     fn add(&mut self, way: Way, state: State, span: Span) {
-        self.0.entry((way, state)).or_insert(span);
+        let first = self.0.entry((way, state)).or_insert(span);
+        *first = span.min(*first);
     }
 }
 
@@ -165,7 +169,12 @@ struct Check {
     shielded: bool,
     /// What's been named since this was last emptied.
     touched: BTreeSet<Place>,
-    followed: BTreeMap<Call, Followed>,
+    /// And how many had been followed before each.
+    followed: BTreeMap<Call, (usize, Followed)>,
+    count: usize,
+    /// How much it's looked at, and where it lost patience.
+    looked: usize,
+    lost: Option<Span>,
     /// The calls being followed right now, and whether what's known of each so far was used.
     following: Vec<(Call, bool)>,
     /// The functions being lost sight of right now. One can give back another, or itself.
@@ -187,6 +196,9 @@ pub fn check(program: &Program) -> Result<(), Vec<Fault>> {
     loop {
         let round = check.round.clone();
         let faults = check.program(program);
+        if let Some(span) = check.lost {
+            return Err(vec![Fault::new(span, TOO_MANY)]);
+        }
         if check.round == round {
             return if faults.is_empty() { Ok(()) } else { Err(faults) };
         }
@@ -303,12 +315,12 @@ impl Check {
                     let last = at + 1 == block.statements.len();
                     let after = self.statement(&statement.does, value, last, paths, &mut here);
                     self.shielded = shielded;
-                    self.leaving(here, block.span, ways, nursery);
+                    self.leaving(here, brace(block), ways, nursery);
                     self.not_too_many(after, statement.span)
                 }
             };
         }
-        self.joined(paths, block.span, ways, nursery)
+        self.joined(paths, brace(block), ways, nursery)
     }
 
     /// A `defer` or a `with` is around everything after it.
@@ -415,17 +427,17 @@ impl Check {
         after
     }
 
-    /// Every other way out of a nursery waits for the children too.
+    /// Every other way out of a nursery waits for the children too, at its `}`.
     fn leaving(&mut self, from: Ways, end: Span, ways: &mut Ways, nursery: Option<&Nursery>) {
         for ((way, mut state), span) in from.0 {
             if let Some(nursery) = nursery {
                 nursery.give_back(&mut state);
-                ways.add(Way::Failed, state.clone(), if way == Way::Stopped { span } else { end });
+                ways.add(Way::Failed, state.clone(), end);
                 if nursery.shielded && way == Way::Stopped {
                     continue;
                 }
                 if !nursery.shielded {
-                    ways.add(Way::Stopped, state.clone(), if way == Way::Failed { span } else { end });
+                    ways.add(Way::Stopped, state.clone(), end);
                 }
             }
             ways.add(way, state, span);
@@ -451,11 +463,16 @@ impl Check {
         if ways.len() <= MOST_WAYS {
             return ways;
         }
-        self.fault(span, "There are too many ways through this for me to follow.");
+        self.fault(span, TOO_MANY);
         ways.into_iter().take(1).collect()
     }
 
     fn expr(&mut self, expr: &Rc<Expr>, env: &Env<Kind>, state: &State, ways: &mut Ways) -> Vec<Path> {
+        self.looked += 1;
+        if self.looked > PATIENCE {
+            self.lost.get_or_insert(expr.span);
+            return Vec::new();
+        }
         let path = |kind| vec![Path { kind, state: state.clone(), env: env.clone() }];
         match &expr.kind {
             Tree::Bool(_) => path(Kind::Truth),
@@ -525,9 +542,14 @@ impl Check {
                 let hands_on = matches!(act, Act::Break | Act::Return);
                 for part in parts {
                     let mut next = BTreeSet::new();
-                    for (got, state, env) in paths {
-                        let worked_out = if hands_on { self.expr(part, &env, &state, ways) } else { self.touch(part, &env, &state, ways) };
-                        next.extend(worked_out.into_iter().map(|path| ([&got[..], &[path.kind]].concat(), path.state, path.env)));
+                    for (mut got, state, env) in paths {
+                        let mut worked_out = if hands_on { self.expr(part, &env, &state, ways) } else { self.touch(part, &env, &state, ways) };
+                        let Some(last) = worked_out.pop() else { continue };
+                        for path in worked_out {
+                            next.insert(([&got[..], &[path.kind]].concat(), path.state, path.env));
+                        }
+                        got.push(last.kind);
+                        next.insert((got, last.state, last.env));
                     }
                     paths = self.not_too_many(next, part.span).into_iter().collect();
                 }
@@ -833,6 +855,8 @@ impl Check {
         let mut inside = state.clone();
         let aside = set_aside(&mut inside, |place| passed.contains(place));
         let followed = self.follow(Call { known: known.clone(), args, state: inside, shielded: self.shielded }, span);
+        // It's the outermost call that's too much.
+        self.lost = self.lost.map(|_| span);
 
         let from_prelude = known.function.span.start >= PRELUDE;
         let here = |at: Span| if from_prelude && at.start >= PRELUDE { span } else { at };
@@ -872,9 +896,9 @@ impl Check {
     fn follow(&mut self, call: Call, span: Span) -> Followed {
         if let Some((_, used)) = self.following.iter_mut().find(|(other, _)| *other == call) {
             *used = true;
-            return self.followed.get(&call).cloned().unwrap_or_default();
+            return self.followed.get(&call).map(|(_, followed)| followed.clone()).unwrap_or_default();
         }
-        if let Some(followed) = self.followed.get(&call) {
+        if let Some((_, followed)) = self.followed.get(&call) {
             return followed.clone();
         }
         if self.following.len() > DEEPEST * 2 {
@@ -883,17 +907,18 @@ impl Check {
         }
         let mut known = Followed::default();
         loop {
-            let before: BTreeSet<Call> = self.followed.keys().cloned().collect();
-            self.followed.insert(call.clone(), known.clone());
+            let before = self.count;
+            self.count += 1;
+            self.followed.insert(call.clone(), (before, known.clone()));
             self.following.push((call.clone(), false));
             let now = self.through(&call);
             let used = self.following.pop().is_some_and(|(_, used)| used);
             if !used || now == known {
-                self.followed.insert(call, now.clone());
+                self.followed.insert(call, (before, now.clone()));
                 return now;
             }
             // What was worked out from half an answer is worked out again.
-            self.followed.retain(|other, _| before.contains(other));
+            self.followed.retain(|_, (when, _)| *when < before);
             known = now;
         }
     }
@@ -988,6 +1013,11 @@ impl Nursery {
             }
         }
     }
+}
+
+/// Where a nursery waits for its children.
+fn brace(block: &Block) -> Span {
+    Span { start: block.span.end - 1, end: block.span.end }
 }
 
 /// Takes out every place that isn't kept.

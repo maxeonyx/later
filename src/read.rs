@@ -9,6 +9,9 @@ use crate::words::{THINGS, cannot, is_word};
 
 /// Deeper than anyone writes by hand, and shallow enough for a browser's stack.
 const DEEPEST: usize = 150;
+/// Each of these in a block is around everything after it.
+const MOST_AROUND: usize = 100;
+const TOO_DEEP: &str = "This is nested too deep for me.";
 
 const KEYWORDS: &[&str] = &[
     "let", "mut", "fn", "if", "else", "loop", "break", "continue", "return", "defer", "with", "nursery", "spawn",
@@ -80,6 +83,8 @@ struct Letters<'a> {
     at: usize,
     /// Where this text starts in all the program's text.
     base: usize,
+    /// How many `{` in some text this is inside.
+    deep: usize,
 }
 
 impl Letters<'_> {
@@ -138,6 +143,9 @@ impl Letters<'_> {
     fn text(&mut self) -> Result<What, Fault> {
         let from = self.at;
         self.at += 1;
+        if self.deep > DEEPEST {
+            return Err(Fault::new(self.span(from), TOO_DEEP));
+        }
         let mut pieces = Vec::new();
         let mut plain = String::new();
         loop {
@@ -162,7 +170,13 @@ impl Letters<'_> {
                     if !plain.is_empty() {
                         pieces.push(Piece::Text(std::mem::take(&mut plain)));
                     }
-                    pieces.push(Piece::Hole(self.tokens(true)?));
+                    self.deep += 1;
+                    let hole = self.tokens(true)?;
+                    self.deep -= 1;
+                    if let [Token { what: What::End, .. }] = hole[..] {
+                        return Err(Fault::new(self.span(here), "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`."));
+                    }
+                    pieces.push(Piece::Hole(hole));
                 }
                 _ => plain.push(letter),
             }
@@ -180,7 +194,8 @@ impl Letters<'_> {
         loop {
             let gap = self.at;
             loop {
-                self.take(char::is_whitespace);
+                // Some editors start a file with a mark that nobody can see.
+                self.take(|letter| letter.is_whitespace() || letter == '\u{feff}');
                 if !self.rest().starts_with('#') {
                     break;
                 }
@@ -217,7 +232,7 @@ impl Letters<'_> {
                 let rest = self.rest();
                 for (at, letter) in rest.char_indices() {
                     let joins = letter == '-' && rest[at + 1..].starts_with(|next: char| next.is_alphanumeric());
-                    if !(letter.is_alphanumeric() || letter == '_' || joins) {
+                    if !(letter.is_alphanumeric() || letter == '_' || joins || is_mark(letter)) {
                         break;
                     }
                     end = at + letter.len_utf8();
@@ -244,6 +259,11 @@ impl Letters<'_> {
             tokens.push(Token { what, span: self.span(from), new_line, spaced });
         }
     }
+}
+
+/// An accent, or part of a letter that's written with more than one. `escape_debug` is all of `std` that knows.
+fn is_mark(letter: char) -> bool {
+    !letter.is_ascii() && !letter.is_whitespace() && letter.escape_debug().len() > 1
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -279,7 +299,7 @@ enum Nursery {
 }
 
 impl Inside {
-    /// In an `if` or a `loop` here.
+    /// In an `if`, a `loop` or a `( )` here.
     fn deeper(self) -> Inside {
         Inside { nursery: if self.nursery == Nursery::Own { Nursery::Around } else { self.nursery }, ..self }
     }
@@ -308,7 +328,7 @@ pub struct Reader {
 
 /// Reads a program whose text starts at `base`, which can already see `known`.
 pub fn read(text: &str, base: usize, known: &[Name]) -> Result<Block, Vec<Fault>> {
-    let tokens = Letters { text, at: 0, base }.tokens(false).map_err(|fault| vec![fault])?;
+    let tokens = Letters { text, at: 0, base, deep: 0 }.tokens(false).map_err(|fault| vec![fault])?;
     let mut reader = Reader {
         tokens,
         at: 0,
@@ -412,7 +432,7 @@ impl Reader {
 
     /// Statements up to `close`, which is left for the caller. In a function's body, something flows in at the start.
     fn statements(&mut self, close: &str, flows: bool) -> Read<Vec<Statement>> {
-        let known = self.names.len();
+        let (known, deep) = (self.names.len(), self.deep);
         let mut statements: Vec<Statement> = Vec::new();
         loop {
             let end = self.peek().span;
@@ -434,6 +454,12 @@ impl Reader {
             }
             let from = self.peek().span;
             let does = self.statement(flows && statements.is_empty())?;
+            if matches!(does, Does::Defer(_) | Does::With(_)) {
+                self.deeper(from)?;
+                if self.deep > deep + MOST_AROUND {
+                    return Err(Fault::new(from, format!("I can only keep {MOST_AROUND} of these for the end of one block.")));
+                }
+            }
             let closed = matches!(does, Does::Defer(_) | Does::With(_) | Does::Fns(_));
             statements.push(Statement { span: from.to(self.last()), does });
             let next = self.peek();
@@ -448,6 +474,7 @@ impl Reader {
             }
         }
         self.names.truncate(known);
+        self.deep = deep;
         Ok(statements)
     }
 
@@ -506,7 +533,7 @@ impl Reader {
 
     fn deeper(&mut self, span: Span) -> Read<()> {
         self.deep += 1;
-        if self.deep > DEEPEST { Err(Fault::new(span, "This is nested too deep for me.")) } else { Ok(()) }
+        if self.deep > DEEPEST { Err(Fault::new(span, TOO_DEEP)) } else { Ok(()) }
     }
 
     fn statement(&mut self, flows: bool) -> Read<Does> {
@@ -526,14 +553,16 @@ impl Reader {
             }
             "fn" if matches!(&self.tokens[self.at + 1].what, What::Word(_)) => {
                 let known = self.names.len();
-                for name in self.neighbours() {
-                    self.know(&name, Is::Function);
-                }
+                let neighbours = self.neighbours().into_iter().map(|name| (name, Is::Function));
+                self.names.extend(neighbours);
                 let mut functions = Vec::new();
                 let mut mentions = Vec::new();
                 while self.names.len() > known + functions.len() {
                     let from = self.next().span;
                     let name = self.name("I need a name for this.")?;
+                    if *name == *"_" {
+                        return Err(Fault::new(self.last(), "`_` is for what you don't want, so a function can't have it for a name."));
+                    }
                     let outside = std::mem::take(&mut self.mentioned);
                     functions.push(self.function(from, Some(name))?);
                     mentions.push(std::mem::replace(&mut self.mentioned, outside));
@@ -813,9 +842,12 @@ impl Reader {
             What::Sign("(") => {
                 self.next();
                 self.deeper(from)?;
+                let inside = self.inside.deeper();
+                let outside = std::mem::replace(&mut self.inside, inside);
                 let taken_brace = std::mem::replace(&mut self.taken_brace, false);
                 let statements = self.statements(")", false)?;
                 self.taken_brace = taken_brace;
+                self.inside = outside;
                 self.deep -= 1;
                 let close = self.want(")", "I need a `)` before this.").map_err(|fault| fault.from(from))?;
                 let span = from.to(close);
@@ -940,10 +972,13 @@ impl Reader {
             self.unknown(from, word)?
         };
         let mut parts = vec![Rc::new(Expr { span: from, kind })];
+        let deep = self.deep;
         // What a call comes to can be called straight away: `f(1)(2)`.
         while self.arguments(&mut parts)? {
+            self.deeper(from)?;
             parts = vec![self.act(from, Act::Call { flows: false }, parts)];
         }
+        self.deep = deep;
         Ok(parts.remove(0))
     }
 

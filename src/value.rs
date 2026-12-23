@@ -15,7 +15,7 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Text(Name),
-    List(Rc<Vec<Value>>),
+    List(Rc<List>),
     Function(Rc<Closure>),
     Word(Name),
     Thing(Thing),
@@ -37,8 +37,8 @@ pub struct Thing {
 /// Something that takes a moment, which starts when it's awaited.
 pub enum Wait {
     World { word: &'static Word, to: Option<Thing>, args: Vec<Value>, span: Span },
-    All(Rc<Vec<Value>>),
-    Race(Rc<Vec<Value>>),
+    All(Rc<List>),
+    Race(Rc<List>),
 }
 
 pub struct Handle {
@@ -108,7 +108,7 @@ impl Value {
             (Value::Text(one), Value::Text(other)) => one == other,
             (Value::Thing(one), Value::Thing(other)) => one == other,
             (Value::List(one), Value::List(other)) => {
-                one.len() == other.len() && one.iter().zip(other.iter()).all(|(one, other)| one.same(other))
+                one.items.len() == other.items.len() && one.items.iter().zip(&other.items).all(|(one, other)| one.same(other))
             }
             _ => false,
         }
@@ -116,8 +116,38 @@ impl Value {
 }
 
 /// Text with more letters than this is too big, and so is a list with more in it.
-pub const MOST: usize = 1_000_000;
-pub const TOO_BIG: &str = "This got too big for me.";
+const MOST: usize = 1_000_000;
+/// And so is a list that has lists in it, this many deep. It has to be gone through, and a browser's stack is small.
+const DEEPEST: usize = 1_000;
+const TOO_BIG: &str = "This got too big for me.";
+
+#[derive(Clone, Default)]
+pub struct List {
+    pub items: Vec<Value>,
+    /// How many lists there are, one in another, under this.
+    deep: usize,
+}
+
+impl List {
+    pub fn new(items: Vec<Value>) -> Result<List, String> {
+        let deep = items.iter().map(under).max().unwrap_or(0);
+        List { items, deep }.fits()
+    }
+
+    pub fn append(mut self, item: Value) -> Result<List, String> {
+        self.deep = self.deep.max(under(&item));
+        self.items.push(item);
+        self.fits()
+    }
+
+    fn fits(self) -> Result<List, String> {
+        if self.items.len() > MOST || self.deep > DEEPEST { Err(TOO_BIG.into()) } else { Ok(self) }
+    }
+}
+
+fn under(item: &Value) -> usize {
+    if let Value::List(list) = item { list.deep + 1 } else { 0 }
+}
 
 /// These, one after another, as text.
 pub fn written<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<String, String> {
@@ -146,9 +176,9 @@ impl Display for Value {
             Value::Bool(value) => write!(out, "{value}"),
             Value::Int(value) => write!(out, "{value}"),
             Value::Text(value) => write!(out, "{value}"),
-            Value::List(items) => {
+            Value::List(list) => {
                 write!(out, "[")?;
-                for (at, item) in items.iter().enumerate() {
+                for (at, item) in list.items.iter().enumerate() {
                     let gap = if at == 0 { "" } else { ", " };
                     match item {
                         Value::Text(text) => write!(out, "{gap}{text:?}")?,
