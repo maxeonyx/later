@@ -1,0 +1,118 @@
+//! The words a program can say to the world, and what each one leaves to be dealt with.
+//!
+//! The world answers them; nothing here says how. The check only needs to know which words
+//! put something out, which put it away, and which take a moment.
+
+/// What a word means for whoever has to tidy up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    /// Nothing changes hands.
+    Nothing,
+    /// The thing is out now, until a word puts it away.
+    Out,
+    /// The thing has been dealt with.
+    Away,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Word {
+    pub on: &'static str,
+    pub name: &'static str,
+    pub leaves: Leaves,
+    /// A kind of thing this uses up, given in brackets.
+    pub takes: Option<&'static str>,
+    /// How many plain values go in the brackets.
+    pub plain: usize,
+    /// A new thing, which whoever asked now has to deal with.
+    pub gives: Option<&'static str>,
+    /// It takes a moment, so it needs an `await`.
+    pub waits: bool,
+}
+
+const fn word(on: &'static str, name: &'static str) -> Word {
+    Word { on, name, leaves: Leaves::Nothing, takes: None, plain: 0, gives: None, waits: false }
+}
+
+impl Word {
+    const fn out(self) -> Word {
+        Word { leaves: Leaves::Out, ..self }
+    }
+    const fn away(self) -> Word {
+        Word { leaves: Leaves::Away, ..self }
+    }
+    const fn takes(self, kind: &'static str) -> Word {
+        Word { takes: Some(kind), ..self }
+    }
+    const fn plain(self, count: usize) -> Word {
+        Word { plain: count, ..self }
+    }
+    const fn gives(self, kind: &'static str) -> Word {
+        Word { gives: Some(kind), ..self }
+    }
+    const fn waits(self) -> Word {
+        Word { waits: true, ..self }
+    }
+}
+
+/// `on` is empty for a word that needs nothing in the world.
+pub const WORDS: &[Word] = &[
+    word("", "print").plain(1),
+    word("", "sleep").plain(1).waits(),
+    // A kitchen.
+    word("light", "on").out(),
+    word("light", "off").away(),
+    word("tap", "open").out(),
+    word("tap", "close").away().waits(),
+    word("fridge", "open").out(),
+    word("fridge", "close").away().waits(),
+    word("ring", "light").takes("flame").out(),
+    word("ring", "off").away().waits(),
+    word("matchbox", "strike").gives("flame"),
+    word("flame", "blow-out").away(),
+    word("kettle", "fill").waits(),
+    word("soup", "warm").waits(),
+    word("milk", "find").waits(),
+    // A server.
+    word("", "listen").plain(1).gives("socket"),
+    word("socket", "accept").gives("connection").waits(),
+    word("socket", "shutdown").away().waits(),
+    word("connection", "handle-request").waits(),
+    word("connection", "close").away().waits(),
+    // A database.
+    word("db", "begin-transaction").gives("transaction"),
+    word("transaction", "execute").plain(1).waits(),
+    word("transaction", "commit").away().waits(),
+    word("transaction", "rollback").away().waits(),
+    // A file.
+    word("", "open").plain(1).gives("file"),
+    word("file", "read").waits(),
+    word("file", "close").away(),
+];
+
+/// The things that are simply there. The rest are given by a word.
+pub const THINGS: &[&str] = &["light", "tap", "fridge", "ring", "matchbox", "kettle", "soup", "milk", "db"];
+
+/// The language's own words.
+pub const BUILT_IN: &[&str] = &["len", "append", "join", "to-string", "throw", "cancel", "all", "race"];
+
+pub fn find(on: &str, name: &str) -> Option<&'static Word> {
+    WORDS.iter().find(|word| word.on == on && word.name == name)
+}
+
+pub fn is_word(name: &str) -> bool {
+    BUILT_IN.contains(&name) || WORDS.iter().any(|word| word.name == name)
+}
+
+/// How to put a kind of thing away, as you'd write it.
+pub fn how_to_put_away(kind: &str) -> String {
+    let ways = WORDS.iter().filter_map(|word| {
+        if word.on == kind && word.leaves == Leaves::Away {
+            Some(format!("`{kind} {}`", word.name))
+        } else if word.takes == Some(kind) {
+            Some(format!("`{} {}({kind})`", word.on, word.name))
+        } else {
+            None
+        }
+    });
+    ways.collect::<Vec<_>>().join(" or ")
+}

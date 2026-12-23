@@ -3,6 +3,14 @@ name = "later"
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[lib]
+crate-type = ["lib", "cdylib"]
 
-[dev-dependencies]
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

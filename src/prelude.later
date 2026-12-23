@@ -1,0 +1,42 @@
+fn each(f) {
+    as xs
+    let mut i = 0
+    loop {
+        if i >= (xs len) { break xs }
+        xs.[i] f
+        i = i + 1
+    }
+}
+
+fn map(f) {
+    as xs
+    let mut ys = []
+    let mut i = 0
+    loop {
+        if i >= (xs len) { break ys }
+        ys = ys append(xs.[i] f)
+        i = i + 1
+    }
+}
+
+fn filter(f) {
+    as xs
+    let mut ys = []
+    let mut i = 0
+    loop {
+        if i >= (xs len) { break ys }
+        if xs.[i] f { ys = ys append(xs.[i]) }
+        i = i + 1
+    }
+}
+
+fn reduce(start, f) {
+    as xs
+    let mut total = start
+    let mut i = 0
+    loop {
+        if i >= (xs len) { break total }
+        total = total f(xs.[i])
+        i = i + 1
+    }
+}
