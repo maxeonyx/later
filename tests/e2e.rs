@@ -184,6 +184,11 @@ fn a_message_says_what_to_write() {
             "let file = open(\"x\")\ndefer { file close }\nnursery {\nspawn { file read await }\n}",
         ),
         (
+            "let file = open(\"x\")\n(\nwith error(e) { print(e) }\nfile close\n)\nfile close",
+            "`file` has already been dealt with.",
+            "let file = open(\"x\")\n(\nwith error(e) { print(e) }\nfile close\n)",
+        ),
+        (
             "let tx = db begin-transaction\ntx execute((tx commit await; \"late\")) await",
             "The transaction has already been dealt with.",
             "let tx = db begin-transaction\ntx commit await",
@@ -220,6 +225,10 @@ fn a_message_is_about_the_right_line() {
         (
             "light on\nnursery {\nspawn { milk find await }\n}\nlight off",
             "line 4: If it's stopped here, nobody says `light off`. (from line 1)",
+        ),
+        (
+            "light on\nnursery {\nwith cancel() { light off }\nspawn { milk find await }\nkettle fill await\n}\nlight off",
+            "line 5: If this goes wrong, nobody says `light off`. (from line 1)",
         ),
         (
             "light on\nnursery {\nwith cancel() { light off }\nspawn { throw(1) }\n}\nlight off",
