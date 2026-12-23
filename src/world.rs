@@ -15,7 +15,7 @@ pub type Time = u64;
 const MS: Time = 1000;
 
 /// How long a word takes, in thousandths. `None` never happens.
-fn takes(word: &Word, args: &[String], said_before: usize) -> Option<Time> {
+fn takes(word: &Word, args: &[String], heard: &[(Time, String)]) -> Option<Time> {
     let ms = match (word.on, word.name) {
         ("", "sleep") => return args[0].parse::<Time>().ok()?.checked_mul(MS),
         ("kettle", "fill") => 3000,
@@ -23,7 +23,7 @@ fn takes(word: &Word, args: &[String], said_before: usize) -> Option<Time> {
         ("milk", "find") => 2000,
         ("tap" | "fridge" | "ring", _) => 400,
         // Three people call, and then it's quiet.
-        ("socket", "accept") if said_before >= 3 => return None,
+        ("socket", "accept") if heard.iter().filter(|(_, said)| said == "socket accept").count() > 3 => return None,
         ("socket", "accept") => 300,
         ("connection", "handle-request") => 1000,
         _ => 100,
@@ -61,7 +61,6 @@ impl World {
                 } else if !args.is_empty() {
                     said += &format!("({})", args.join(", "));
                 }
-                let before = self.heard.iter().filter(|(_, other)| *other == said).count();
                 self.heard.push((self.now, said));
                 self.asked.insert(id, (word, to));
                 // A flame's used up as soon as it's put to something.
@@ -76,8 +75,8 @@ impl World {
                     machine.answer(id, Err(format!("`{}` went wrong", self.heard[said_before].1)));
                 } else if !word.waits {
                     self.done(id, machine);
-                } else if let Some(time) = takes(word, &args, before) {
-                    self.due.insert((self.now + time, id));
+                } else if let Some(time) = takes(word, &args, &self.heard).and_then(|time| self.now.checked_add(time)) {
+                    self.due.insert((time, id));
                 }
             }
             Event::Forget { id } => {

@@ -1,7 +1,7 @@
 //! What a running program holds.
 
 use std::cell::RefCell;
-use std::fmt::{self, Display};
+use std::fmt::{self, Display, Write};
 use std::rc::Rc;
 
 use crate::env::Env;
@@ -112,6 +112,30 @@ impl Value {
             }
             _ => false,
         }
+    }
+}
+
+/// Text with more letters than this is too big, and so is a list with more in it.
+pub const MOST: usize = 1_000_000;
+pub const TOO_BIG: &str = "This got too big for me.";
+
+/// These, one after another, as text.
+pub fn written<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<String, String> {
+    let mut text = Short(String::new());
+    let fits = values.into_iter().all(|value| write!(text, "{value}").is_ok());
+    if fits { Ok(text.0) } else { Err(TOO_BIG.into()) }
+}
+
+/// Writing in this goes wrong when it's too big.
+struct Short(String);
+
+impl Write for Short {
+    fn write_str(&mut self, more: &str) -> fmt::Result {
+        if self.0.len() + more.len() > MOST {
+            return Err(fmt::Error);
+        }
+        self.0.push_str(more);
+        Ok(())
     }
 }
 

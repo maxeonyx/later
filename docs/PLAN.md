@@ -54,27 +54,27 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **What if a stop lands between `tap open` and its `defer`?** It can't. Words that put something out don't wait, so there's nowhere for it to land.
 - **What if a child's stopped before it's begun?** It still runs to its first wait, so whatever it was handed gets dealt with.
 - **What does a second stop do?** Nothing.
-- **Can tidying be stopped?** No. A stop waits for a `defer` or a `with cancel()` to finish, and so does an `await` on a word that puts something away, wherever it is.
+- **Can tidying be stopped?** No, so a `defer` that never ends is the one thing that can't be. A stop waits for a `defer` or a `with cancel()` to finish, and so does an `await` on a word that puts something away, wherever it is.
 - **Can `with cancel()` refuse a stop?** No. Its body runs on the way out, and then the stop goes on.
-- **What if everyone's waiting for something that will never come?** The world that runs the program notices and stops it.
+- **What if everyone's waiting for something that will never come?** If it's each other, that's something that went wrong, and they're each told, so even a `defer` gets to its end. If it's the world, whoever runs the program notices and stops it.
 
 **Children**
 
 - **Which goes first, a nursery's own `defer`s or its children?** The children. So what a nursery puts out stays out for as long as they might need it.
 - **What if a child fails?** Its siblings are stopped, and the nursery fails with what went wrong once they've all gone.
-- **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent can't put away until the nursery's done.
+- **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent can't put away until the nursery's done. What a child puts out, it puts away itself.
 - **Can a child be sent to a nursery that's shut?** Not from a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
 
 **When things go wrong**
 
 - **What if putting away fails?** Everything else is still put away. The first failure wins, the others are listed with it, and the parent's told.
-- **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. Only the last value of a block is handed on as it is.
-- **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, and any child.
+- **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. Only the last value of a block is handed on as it is, so a `with error(e)` isn't told when a word on its block's last line goes wrong.
+- **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, any text that could get too big, any child, and any call to a function that comes back round to itself, which could go too deep.
 
 **What must be dealt with**
 
 - **What counts?** What a word puts out (`tap open`) until a word puts it away, and what a word gives (`matchbox strike`, `listen`) until something uses it up.
-- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it.
+- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either.
 - **Defer capture semantics**: a `defer` sees variables as they are when it runs. `defer_capture` says so and `many_defers` says otherwise.
 
 **Reading**

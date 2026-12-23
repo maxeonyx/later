@@ -103,16 +103,24 @@ pub fn is_word(name: &str) -> bool {
     BUILT_IN.contains(&name) || WORDS.iter().any(|word| word.name == name)
 }
 
+impl Word {
+    /// As you'd write it.
+    fn shown(&self) -> String {
+        let takes = self.takes.map(|kind| format!("({kind})")).unwrap_or_default();
+        format!("`{} {}{takes}`", self.on, self.name)
+    }
+}
+
+fn shown(wanted: impl Fn(&Word) -> bool, between: &str) -> String {
+    WORDS.iter().filter(|word| wanted(word)).map(Word::shown).collect::<Vec<_>>().join(between)
+}
+
 /// How to put a kind of thing away, as you'd write it.
 pub fn how_to_put_away(kind: &str) -> String {
-    let ways = WORDS.iter().filter_map(|word| {
-        if word.on == kind && word.leaves == Leaves::Away {
-            Some(format!("`{kind} {}`", word.name))
-        } else if word.takes == Some(kind) {
-            Some(format!("`{} {}({kind})`", word.on, word.name))
-        } else {
-            None
-        }
-    });
-    ways.collect::<Vec<_>>().join(" or ")
+    shown(|word| word.on == kind && word.leaves == Leaves::Away || word.takes == Some(kind), " or ")
+}
+
+/// It's no use saying `wrong` to this, so here's what is.
+pub fn cannot(wrong: &str, kind: &str) -> String {
+    format!("I can't `{wrong}` the {kind}. There's {}.", shown(|word| word.on == kind, " and "))
 }

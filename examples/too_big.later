@@ -1,0 +1,3 @@
+# Error: twice as long each time round
+let mut tea = "tea "
+loop { tea = tea + tea }

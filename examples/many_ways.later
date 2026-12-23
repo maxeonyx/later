@@ -1,0 +1,54 @@
+# More ways through than there are to follow one at a time
+let n = 0
+tap open
+defer { tap close await }
+let a1 = if n == 1 { true } else { 1 }
+if n == 1 { tap close await }
+defer { if n == 1 { tap close await } }
+if n == 1 { tap open }
+let a2 = if n == 2 { true } else { 2 }
+if n == 2 { tap close await }
+defer { if n == 2 { tap close await } }
+if n == 2 { tap open }
+let a3 = if n == 3 { true } else { 3 }
+if n == 3 { tap close await }
+defer { if n == 3 { tap close await } }
+if n == 3 { tap open }
+let a4 = if n == 4 { true } else { 4 }
+if n == 4 { tap close await }
+defer { if n == 4 { tap close await } }
+if n == 4 { tap open }
+let a5 = if n == 5 { true } else { 5 }
+if n == 5 { tap close await }
+defer { if n == 5 { tap close await } }
+if n == 5 { tap open }
+let a6 = if n == 6 { true } else { 6 }
+if n == 6 { tap close await }
+defer { if n == 6 { tap close await } }
+if n == 6 { tap open }
+let a7 = if n == 7 { true } else { 7 }
+if n == 7 { tap close await }
+defer { if n == 7 { tap close await } }
+if n == 7 { tap open }
+let a8 = if n == 8 { true } else { 8 }
+if n == 8 { tap close await }
+defer { if n == 8 { tap close await } }
+if n == 8 { tap open }
+let a9 = if n == 9 { true } else { 9 }
+if n == 9 { tap close await }
+defer { if n == 9 { tap close await } }
+if n == 9 { tap open }
+let a10 = if n == 10 { true } else { 10 }
+if n == 10 { tap close await }
+defer { if n == 10 { tap close await } }
+if n == 10 { tap open }
+let a11 = if n == 11 { true } else { 11 }
+if n == 11 { tap close await }
+defer { if n == 11 { tap close await } }
+if n == 11 { tap open }
+let a12 = if n == 12 { true } else { 12 }
+if n == 12 { tap close await }
+defer { if n == 12 { tap close await } }
+if n == 12 { tap open }
+nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { nursery { spawn { kettle fill await } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
+print("done")

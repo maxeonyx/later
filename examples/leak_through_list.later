@@ -1,0 +1,2 @@
+# Error: in a list, nobody can tell that `it` is the tap
+[tap] each({ open as it; it close })

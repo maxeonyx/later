@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::env::{self, Env};
+use crate::env::{self, Env, FLOW};
 use crate::fault::{Fault, Span};
 use crate::tree::{Act, Block, Catches, Does, Expr, Function, Kind as Tree, Name, Operator};
 use crate::words::{self, Leaves, Word};
@@ -17,6 +17,7 @@ use crate::{PRELUDE, Program};
 /// More ways through than this, and it says so rather than going on.
 const MOST_WAYS: usize = 300;
 const DEEPEST: usize = 40;
+const TOO_DEEP: &str = "The calls here go too deep for me to follow.";
 
 /// As much as the check needs to know about a value.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,33 +168,30 @@ struct Check {
     followed: BTreeMap<Call, Followed>,
     /// The calls being followed right now, and whether what's known of each so far was used.
     following: Vec<(Call, bool)>,
+    /// The functions being lost sight of right now. One can give back another, or itself.
+    losing: Vec<Known>,
+    /// The functions that can come back round to themselves, so any call to one might go too deep.
+    round: BTreeSet<*const Function>,
+    /// The names there have been, so what's been the same before is found to be the same again.
+    named: BTreeMap<(Env<Kind>, Name, Option<Kind>), Env<Kind>>,
+    neighbours: BTreeMap<(Env<Kind>, *const Vec<Rc<Function>>), Env<Kind>>,
+    /// The things that somebody deals with somewhere, and where they came from.
+    dealt: BTreeSet<(&'static str, Span)>,
+    /// The kinds that somebody would have put away, if they'd waited for it.
+    unwaited: BTreeSet<&'static str>,
 }
 
 pub fn check(program: &Program) -> Result<(), Vec<Fault>> {
     let mut check = Check::default();
-    let env = Env::default().functions(&program.prelude);
-    let mut ways = Ways::default();
-    let paths = check.block(&program.body, &env, &State::default(), &mut ways, None);
-    for path in paths {
-        check.unawaited(&path.kind);
-        for place in places(&path.kind) {
-            check.trouble.leak(place.kind, place.at, Way::Ended, place.at);
+    // It can find out that a function comes back round after it's followed calls to it.
+    loop {
+        let round = check.round.clone();
+        let faults = check.program(program);
+        if check.round == round {
+            return if faults.is_empty() { Ok(()) } else { Err(faults) };
         }
-        ways.add(Way::Ended, path.state, program.body.span);
+        check = Check { round: check.round, ..Check::default() };
     }
-    check.all_in(&ways);
-    let mut faults: Vec<Fault> = check.trouble.faults.into_iter().collect();
-    for ((kind, from), (way, span)) in check.trouble.leaks {
-        let put_away = words::how_to_put_away(kind);
-        faults.push(match way {
-            Way::Stopped => Fault::new(span, format!("If it's stopped here, nobody says {put_away}.")).from(from),
-            Way::Failed => Fault::new(span, format!("If this goes wrong, nobody says {put_away}.")).from(from),
-            Way::Ended => Fault::new(from, format!("Nobody ever says {put_away}.")),
-            _ => Fault::new(span, format!("This leaves, and nobody's said {put_away}.")).from(from),
-        });
-    }
-    faults.sort();
-    if faults.is_empty() { Ok(()) } else { Err(faults) }
 }
 
 /// What a nursery needs to remember from before it began.
@@ -203,6 +201,44 @@ struct Nursery {
 }
 
 impl Check {
+    fn program(&mut self, program: &Program) -> Vec<Fault> {
+        let env = Env::default().functions(&program.prelude);
+        let mut ways = Ways::default();
+        for path in self.block(&program.body, &env, &State::default(), &mut ways, None) {
+            self.unawaited(&path.kind);
+            for place in places(&path.kind) {
+                self.trouble.leak(place.kind, place.at, Way::Ended, place.at);
+            }
+            ways.add(Way::Ended, path.state, program.body.span);
+        }
+        self.all_in(&ways);
+        let trouble = std::mem::take(&mut self.trouble);
+        let mut faults: Vec<Fault> = trouble.faults.into_iter().collect();
+        let refused = !faults.is_empty();
+        for ((kind, from), (way, span)) in trouble.leaks {
+            if refused && self.unwaited.contains(kind) {
+                continue; // It's been told to wait, and that's all that's wrong.
+            }
+            let put_away = words::how_to_put_away(kind);
+            faults.push(match way {
+                Way::Stopped => Fault::new(span, format!("If it's stopped here, nobody says {put_away}.")).from(from),
+                Way::Failed if self.dealt.contains(&(kind, from)) => {
+                    Fault::new(span, format!("If this goes wrong, nobody says {put_away}.")).from(from)
+                }
+                Way::Failed | Way::Ended => Fault::new(from, format!("Nobody ever says {put_away}.")),
+                _ => Fault::new(span, format!("This leaves, and nobody's said {put_away}.")).from(from),
+            });
+        }
+        faults.sort();
+        faults
+    }
+
+    /// These names, and one more. `None` is a function that nothing flows into.
+    fn naming(&mut self, env: &Env<Kind>, name: &Name, kind: Option<Kind>) -> Env<Kind> {
+        let again = self.named.entry((env.clone(), name.clone(), kind.clone()));
+        again.or_insert_with(|| if **name == *FLOW { env.flowing(kind) } else { env.fixed(name, kind.unwrap_or(Kind::Plain)) }).clone()
+    }
+
     fn fault(&mut self, span: Span, message: impl Into<String>) {
         self.trouble.faults.insert(Fault::new(span, message));
     }
@@ -218,7 +254,7 @@ impl Check {
 
     fn block(&mut self, block: &Block, env: &Env<Kind>, state: &State, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
         let mut inside = Ways::default();
-        let paths = self.rest(block, 0, env, state, &mut inside, nursery);
+        let paths = self.rest(block, 0, env, BTreeSet::from([state.clone()]), &mut inside, nursery);
         let mut left = BTreeSet::new();
         for mut path in paths {
             self.forget(state, &mut path.state, &path.kind, &Way::Ended, block.span);
@@ -246,111 +282,127 @@ impl Check {
         }
     }
 
-    /// From this statement to the end of its block. A `defer` or a `with` is around everything after it.
-    fn rest(&mut self, block: &Block, at: usize, env: &Env<Kind>, state: &State, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
-        let Some(statement) = block.statements.get(at) else {
-            let path = Path { kind: Kind::Plain, state: state.clone(), env: env.clone() };
-            return self.joined(vec![path], block.span, ways, nursery);
-        };
-        let value = match &statement.does {
-            Does::Fns(functions) => return self.rest(block, at + 1, &env.functions(functions), state, ways, nursery),
+    /// From this statement to the end of its block, from every state it could be got to in.
+    fn rest(&mut self, block: &Block, at: usize, env: &Env<Kind>, states: BTreeSet<State>, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
+        let mut paths: BTreeSet<Path> = states.into_iter().map(|state| Path { kind: Kind::Plain, state, env: env.clone() }).collect();
+        for (at, statement) in block.statements.iter().enumerate().skip(at) {
+            paths = match &statement.does {
+                Does::Fns(functions) => paths.into_iter().map(|path| Path { env: self.knowing(functions, &path.env), ..path }).collect(),
+                Does::Defer(_) | Does::With(_) => {
+                    let mut around: BTreeMap<Env<Kind>, BTreeSet<State>> = BTreeMap::new();
+                    for path in paths {
+                        around.entry(path.env).or_default().insert(path.state);
+                    }
+                    let under = around.into_iter().flat_map(|(env, states)| self.around(block, at, &env, states, ways, nursery));
+                    return under.collect();
+                }
+                Does::Let { value, .. } | Does::Set { value, .. } | Does::Expr(value) => {
+                    let shielded = self.shielded;
+                    self.shielded &= nursery.is_none();
+                    let mut here = Ways::default();
+                    let last = at + 1 == block.statements.len();
+                    let after = self.statement(&statement.does, value, last, paths, &mut here);
+                    self.shielded = shielded;
+                    self.leaving(here, block.span, ways, nursery);
+                    self.not_too_many(after, statement.span)
+                }
+            };
+        }
+        self.joined(paths, block.span, ways, nursery)
+    }
+
+    /// A `defer` or a `with` is around everything after it.
+    fn around(&mut self, block: &Block, at: usize, env: &Env<Kind>, states: BTreeSet<State>, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
+        let mut inside = Ways::default();
+        let mut paths = self.rest(block, at + 1, env, states, &mut inside, nursery);
+        let with = match &block.statements[at].does {
+            Does::With(with) => with,
             Does::Defer(body) => {
-                let mut inside = Ways::default();
-                let mut paths = Vec::new();
-                for path in self.rest(block, at + 1, env, state, &mut inside, nursery) {
+                let mut after = Vec::new();
+                for path in paths {
                     for (state, wrong) in self.tidy(body, env, &path.state) {
                         match wrong {
                             Some(span) => ways.add(Way::Failed, state, span),
-                            None => paths.push(Path { state, ..path.clone() }),
+                            None => after.push(Path { state, ..path.clone() }),
                         }
                     }
                 }
-                for ((way, after), span) in inside.0 {
-                    for (state, wrong) in self.tidy(body, env, &after) {
+                for ((way, left), span) in inside.0 {
+                    for (state, wrong) in self.tidy(body, env, &left) {
                         match wrong {
                             Some(wrong) => ways.add(Way::Failed, state, wrong),
                             None => ways.add(way.clone(), state, span),
                         }
                     }
                 }
-                return paths;
+                return after;
             }
-            Does::With(with) => {
-                let mut inside = Ways::default();
-                let mut paths = self.rest(block, at + 1, env, state, &mut inside, nursery);
-                for ((way, after), span) in inside.0 {
-                    match (&with.catches, &way) {
-                        (Catches::Error(name), Way::Failed) => {
-                            let env = env.fixed(name, Kind::Plain);
-                            paths.extend(self.block(&with.body, &env, &after, ways, None));
-                        }
-                        (Catches::Cancel, Way::Stopped) => {
-                            for (state, wrong) in self.tidy(&with.body, env, &after) {
-                                match wrong {
-                                    Some(wrong) => ways.add(Way::Failed, state, wrong),
-                                    None => ways.add(Way::Stopped, state, span),
-                                }
-                            }
-                        }
-                        _ => ways.add(way, after, span),
-                    }
-                }
-                return paths;
-            }
-            Does::Let { value, .. } | Does::Set { value, .. } | Does::Expr(value) => value,
+            _ => unreachable!("only a `defer` or a `with` is around anything"),
         };
-        let shielded = self.shielded;
-        self.shielded &= nursery.is_none();
-        let mut here = Ways::default();
-        let paths = self.expr(value, env, state, &mut here);
-        self.shielded = shielded;
-        let last = at + 1 == block.statements.len() && matches!(statement.does, Does::Expr(_));
-        let mut after = BTreeSet::new();
-        for mut path in paths {
-            if last {
-                after.insert(path);
-                continue;
-            }
-            if path.kind == Kind::Err {
-                here.add(Way::Failed, path.state, value.span);
-                continue;
-            }
-            match &statement.does {
-                Does::Let { name, mutable, .. } => {
-                    if *mutable {
-                        self.plain(&path.kind, value.span);
-                        path.env = path.env.changing(name, Kind::Plain);
-                    } else {
-                        // Naming what already has a name moves it, so the old name is no use now.
-                        if let (Kind::Held(place), Tree::Name(_)) = (&path.kind, &value.kind) {
-                            let moved = fresh(&path.state, place.kind, place.at);
-                            path.state.held.insert(place.clone(), Hold::Gone);
-                            path.state.held.insert(moved.clone(), Hold::Held);
-                            path.kind = Kind::Held(moved);
+        for ((way, left), span) in inside.0 {
+            match (&with.catches, &way) {
+                (Catches::Error(name), Way::Failed) => {
+                    let env = self.naming(env, name, Some(Kind::Plain));
+                    paths.extend(self.block(&with.body, &env, &left, ways, None));
+                }
+                (Catches::Cancel, Way::Stopped) => {
+                    for (state, wrong) in self.tidy(&with.body, env, &left) {
+                        match wrong {
+                            Some(wrong) => ways.add(Way::Failed, state, wrong),
+                            None => ways.add(Way::Stopped, state, span),
                         }
-                        path.env = path.env.fixed(name, path.kind);
                     }
                 }
-                Does::Set { .. } => self.plain(&path.kind, value.span),
-                _ => self.unawaited(&path.kind),
+                _ => ways.add(way, left, span),
             }
-            after.insert(Path { kind: Kind::Plain, ..path });
         }
-        self.leaving(here, block.span, ways, nursery);
-        if last {
-            return self.joined(after.into_iter().collect(), block.span, ways, nursery);
+        paths
+    }
+
+    fn knowing(&mut self, functions: &Rc<Vec<Rc<Function>>>, env: &Env<Kind>) -> Env<Kind> {
+        for function in &**functions {
+            self.remembers(function, env, function.span);
         }
-        let mut paths = BTreeSet::new();
-        for path in after {
-            paths.extend(self.rest(block, at + 1, &path.env, &path.state, ways, nursery));
+        let again = self.neighbours.entry((env.clone(), Rc::as_ptr(functions)));
+        again.or_insert_with(|| env.functions(functions)).clone()
+    }
+
+    fn statement(&mut self, does: &Does, value: &Rc<Expr>, last: bool, from: BTreeSet<Path>, ways: &mut Ways) -> BTreeSet<Path> {
+        if last && matches!(does, Does::Expr(_)) {
+            return from.iter().flat_map(|path| self.expr(value, &path.env, &path.state, ways)).collect();
         }
-        self.not_too_many(paths.len(), statement.span);
+        let mut paths: Vec<Path> = from.iter().flat_map(|path| self.touch(value, &path.env, &path.state, ways)).collect();
+        // What only might be true or false isn't known to be.
+        let unsure: BTreeSet<Env<Kind>> = paths.iter().filter(|path| path.kind == Kind::Plain).map(|path| path.env.clone()).collect();
+        for path in &mut paths {
+            let mut kind = std::mem::replace(&mut path.kind, Kind::Plain);
+            match does {
+                Does::Let { name, mutable: false, .. } => {
+                    // Naming what already has a name moves it, so the old name is no use now.
+                    if let (Kind::Held(place), Tree::Name(_)) = (&kind, &value.kind) {
+                        let moved = fresh(&path.state, place.kind, place.at);
+                        path.state.held.insert(place.clone(), Hold::Gone);
+                        path.state.held.insert(moved.clone(), Hold::Held);
+                        kind = Kind::Held(moved);
+                    } else if kind == Kind::Truth && unsure.contains(&path.env) {
+                        kind = Kind::Plain;
+                    }
+                    path.env = self.naming(&path.env, name, Some(kind));
+                }
+                Does::Let { name, .. } => {
+                    self.plain(&kind, value.span);
+                    path.env = self.naming(&path.env, name, Some(Kind::Plain));
+                }
+                Does::Set { .. } => self.plain(&kind, value.span),
+                _ => self.unawaited(&kind),
+            }
+        }
         paths.into_iter().collect()
     }
 
     /// Getting to the end of a nursery means waiting for its children, and any of them could go wrong.
-    fn joined(&mut self, paths: Vec<Path>, span: Span, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
-        let Some(nursery) = nursery else { return paths };
+    fn joined(&mut self, paths: BTreeSet<Path>, span: Span, ways: &mut Ways, nursery: Option<&Nursery>) -> Vec<Path> {
+        let Some(nursery) = nursery else { return paths.into_iter().collect() };
         let mut after = Vec::new();
         for mut path in paths {
             nursery.give_back(&mut path.state);
@@ -395,10 +447,12 @@ impl Check {
         after.into_iter().collect()
     }
 
-    fn not_too_many(&mut self, ways: usize, span: Span) {
-        if ways > MOST_WAYS {
-            self.fault(span, "There are too many ways through this for me to follow.");
+    fn not_too_many<T: Ord>(&mut self, ways: BTreeSet<T>, span: Span) -> BTreeSet<T> {
+        if ways.len() <= MOST_WAYS {
+            return ways;
         }
+        self.fault(span, "There are too many ways through this for me to follow.");
+        ways.into_iter().take(1).collect()
     }
 
     fn expr(&mut self, expr: &Rc<Expr>, env: &Env<Kind>, state: &State, ways: &mut Ways) -> Vec<Path> {
@@ -431,13 +485,7 @@ impl Check {
                 }
             },
             Tree::Function(function) => {
-                for name in &function.captures {
-                    if let Some(env::Found::Value(kind)) = env.get(name)
-                        && let Some(place) = places(&kind).first()
-                    {
-                        self.fault(expr.span, format!("A function can be kept, or used twice, so it can't hold on to the {}.", place.kind));
-                    }
-                }
+                self.remembers(function, env, expr.span);
                 path(Kind::Function(Known { function: function.clone(), env: env.clone() }))
             }
             Tree::Group(block) => self.block(block, env, state, ways, None),
@@ -481,14 +529,24 @@ impl Check {
                         let worked_out = if hands_on { self.expr(part, &env, &state, ways) } else { self.touch(part, &env, &state, ways) };
                         next.extend(worked_out.into_iter().map(|path| ([&got[..], &[path.kind]].concat(), path.state, path.env)));
                     }
-                    self.not_too_many(next.len(), part.span);
-                    paths = next.into_iter().collect();
+                    paths = self.not_too_many(next, part.span).into_iter().collect();
                 }
                 let mut after = BTreeSet::new();
                 for (got, state, env) in paths {
                     after.extend(self.act(act, expr.span, parts, got, &state, &env, ways));
                 }
                 after.into_iter().collect()
+            }
+        }
+    }
+
+    /// What a function remembers from outside it can't be anything that has to be dealt with.
+    fn remembers(&mut self, function: &Function, env: &Env<Kind>, span: Span) {
+        for name in &function.captures {
+            if let Some(env::Found::Value(kind)) = env.get(name)
+                && let Some(place) = places(&kind).first()
+            {
+                self.fault(span, holds_on(place.kind));
             }
         }
     }
@@ -536,7 +594,7 @@ impl Check {
                 }
             }
             if seen.len() > MOST_WAYS {
-                self.not_too_many(seen.len(), body.span);
+                self.not_too_many(seen, body.span);
                 break;
             }
         }
@@ -545,8 +603,9 @@ impl Check {
 
     /// A child takes over whatever it deals with. The rest it can only use, while its parent holds on to it.
     fn spawn(&mut self, body: &Block, env: &Env<Kind>, state: &State) -> State {
-        let (trouble, touched) = (std::mem::take(&mut self.trouble), std::mem::take(&mut self.touched));
-        let ends: Vec<State> = self.child(body, env, state).0.into_keys().map(|(_, state)| state).collect();
+        let (trouble, touched) = (self.trouble.clone(), std::mem::take(&mut self.touched));
+        let mut ways = self.child(body, env, state);
+        let ends: Vec<&State> = ways.0.keys().map(|(_, state)| state).collect();
         let moved = |place: &Place| ends.iter().any(|end| end.held.get(place) == Some(&Hold::Gone));
         let mut theirs = State::default();
         for (place, hold) in &state.held {
@@ -555,9 +614,10 @@ impl Check {
         }
         theirs.out = state.out.clone();
         theirs.out.retain(|kind, _| ends.iter().all(|end| !end.out.contains_key(kind)));
-        self.trouble = trouble;
-
-        let ways = self.child(body, env, &theirs);
+        if theirs != *state {
+            self.trouble = trouble;
+            ways = self.child(body, env, &theirs);
+        }
         self.all_in(&ways);
         for ((way, end), span) in &ways.0 {
             for (place, hold) in &end.held {
@@ -583,9 +643,10 @@ impl Check {
         let shielded = std::mem::replace(&mut self.shielded, false);
         let mut ways = Ways::default();
         for path in self.block(body, env, state, &mut ways, None) {
-            self.unawaited(&path.kind);
-            if let Some(place) = places(&path.kind).first() {
-                self.fault(body.span, format!("A child can't leave the {} behind when it goes.", place.kind));
+            match &path.kind {
+                Kind::Wait(_) => self.unawaited(&path.kind),
+                Kind::Held(place) => self.fault(body.span, format!("A child can't leave the {} behind when it goes.", place.kind)),
+                kind => self.plain(kind, body.span),
             }
             ways.add(Way::Ended, path.state, body.span);
         }
@@ -598,7 +659,8 @@ impl Check {
         let part = |at: usize| parts.get(at).map_or(span, |part| part.span);
         let plain = |check: &mut Check, comes_to: Kind, can_fail: bool, ways: &mut Ways| {
             for (at, kind) in got.iter().enumerate() {
-                check.plain(kind, part(at));
+                // Only a list keeps what it's given.
+                if matches!(act, Act::List(_)) { check.plain(kind, part(at)) } else { check.looked_at(kind, part(at)) }
             }
             if can_fail {
                 ways.add(Way::Failed, state.clone(), span);
@@ -609,13 +671,12 @@ impl Check {
             Act::Operate(Operator::Equal | Operator::Unequal) => plain(self, Kind::Truth, false, ways),
             Act::Operate(Operator::Less | Operator::More | Operator::AtMost | Operator::AtLeast) => plain(self, Kind::Truth, true, ways),
             Act::Not => plain(self, Kind::Truth, got[0] != Kind::Truth, ways),
-            Act::Join => plain(self, Kind::Plain, false, ways),
             Act::List(spread) => plain(self, Kind::Plain, spread.contains(&true), ways),
-            Act::Operate(_) | Act::Negate | Act::Index => plain(self, Kind::Plain, true, ways),
+            Act::Operate(_) | Act::Negate | Act::Index | Act::Join => plain(self, Kind::Plain, true, ways),
             Act::Try => vec![path(got.remove(0))],
             Act::As(name) => {
                 let kind = got.remove(0);
-                vec![Path { env: env.fixed(name, kind.clone()), ..path(kind) }]
+                vec![Path { env: self.naming(env, name, Some(kind.clone())), ..path(kind) }]
             }
             Act::Break => {
                 ways.add(Way::Broke(got.remove(0)), state.clone(), span);
@@ -661,6 +722,8 @@ impl Check {
                     if !self.shielded {
                         ways.add(Way::Stopped, state.clone(), span);
                     }
+                    // Whatever this is, it could call any of these.
+                    self.comes_round(0);
                     vec![path(Kind::Err), path(Kind::Plain)]
                 }
             },
@@ -670,9 +733,7 @@ impl Check {
     fn word(&mut self, name: &Name, mut args: Vec<Kind>, span: Span, state: &State, ways: &mut Ways) -> Vec<(Kind, State)> {
         if words::BUILT_IN.contains(&&**name) {
             args.iter().for_each(|kind| self.plain(kind, span));
-            if &**name != "to-string" {
-                ways.add(Way::Failed, state.clone(), span);
-            }
+            ways.add(Way::Failed, state.clone(), span);
             return if &**name == "throw" { Vec::new() } else { vec![(Kind::Plain, state.clone())] };
         }
         let on = match args.first() {
@@ -682,11 +743,11 @@ impl Check {
         };
         let Some(word) = on.and_then(|kind| words::find(kind, name)).or_else(|| words::find("", name)) else {
             if let Some(kind) = on {
-                self.fault(span, format!("I can't `{name}` the {kind}."));
+                self.fault(span, words::cannot(name, kind));
             } else if matters(name) {
                 self.fault(span, format!("I can't tell which thing would `{name}`, so I can't promise it's dealt with."));
             }
-            args.iter().for_each(|kind| self.plain(kind, span));
+            args.iter().for_each(|kind| self.looked_at(kind, span));
             ways.add(Way::Failed, state.clone(), span);
             return vec![(Kind::Err, state.clone()), (Kind::Plain, state.clone())];
         };
@@ -703,7 +764,7 @@ impl Check {
         if others.len() != word.plain {
             self.fault(span, format!("`{name}` needs {} in the brackets, not {}.", word.plain, others.len()));
         }
-        others.iter().for_each(|kind| self.plain(kind, span));
+        others.iter().for_each(|kind| self.looked_at(kind, span));
         let held = to.and_then(|kind| places(&kind).first().map(|place| (*place).clone()));
         if word.waits {
             let wait = Wait { on: word.on, name: word.name, held, takes, span };
@@ -717,13 +778,16 @@ impl Check {
         let mut after = state.clone();
         for place in takes.into_iter().chain(held.filter(|_| word.leaves == Leaves::Away)) {
             match after.held.insert(place.clone(), Hold::Gone) {
-                Some(Hold::Held) => {}
+                Some(Hold::Held) => drop(self.dealt.insert((place.kind, place.at))),
                 Some(Hold::Lent) => self.fault(span, format!("A child might still be using the {} here.", place.kind)),
-                _ => self.fault(span, format!("The {} has already been dealt with.", place.kind)),
+                Some(Hold::Gone) => self.fault(span, format!("The {} has already been dealt with.", place.kind)),
+                None => self.fault(span, holds_on(place.kind)),
             }
         }
-        if word.leaves == Leaves::Away {
-            after.out.remove(word.on);
+        if word.leaves == Leaves::Away
+            && let Some(from) = after.out.remove(word.on)
+        {
+            self.dealt.insert((word.on, from));
         }
         let wrong = after.clone();
         if word.leaves == Leaves::Out {
@@ -749,6 +813,13 @@ impl Check {
         }
         if known.function.goes_round && !self.shielded {
             ways.add(Way::Stopped, state.clone(), span);
+        }
+        let function = Rc::as_ptr(&known.function);
+        if let Some(before) = self.following.iter().position(|(call, _)| Rc::as_ptr(&call.known.function) == function) {
+            self.comes_round(before);
+        }
+        if known.function.goes_round || self.round.contains(&function) {
+            ways.add(Way::Failed, state.clone(), span);
         }
         for arg in &mut args {
             // A function that's handed on is only followed as far as this call can see.
@@ -792,6 +863,11 @@ impl Check {
         followed.paths.into_iter().map(|(kind, after)| back(kind, after)).collect()
     }
 
+    /// The calls from this one on are all on the way back round to where they were.
+    fn comes_round(&mut self, from: usize) {
+        self.round.extend(self.following[from..].iter().map(|(call, _)| Rc::as_ptr(&call.known.function)));
+    }
+
     /// Follows a call through its function. One that comes back to itself is followed until there's nothing new.
     fn follow(&mut self, call: Call, span: Span) -> Followed {
         if let Some((_, used)) = self.following.iter_mut().find(|(other, _)| *other == call) {
@@ -802,7 +878,7 @@ impl Check {
             return followed.clone();
         }
         if self.following.len() > DEEPEST * 2 {
-            self.fault(span, "This goes round in too many ways for me to follow.");
+            self.fault(span, TOO_DEEP);
             return Followed::default();
         }
         let mut known = Followed::default();
@@ -827,9 +903,9 @@ impl Check {
         let function = &call.known.function;
         let mut args = call.args.iter().cloned();
         let flowing = if args.len() > function.params.len() { args.next() } else { None };
-        let mut env = call.known.env.flowing(flowing);
+        let mut env = self.naming(&call.known.env, &FLOW.into(), flowing);
         for (param, kind) in function.params.iter().zip(args) {
-            env = env.fixed(param, kind);
+            env = self.naming(&env, param, Some(kind));
         }
         let mut inside = Ways::default();
         let paths = self.block(&function.body, &env, &call.state, &mut inside, None);
@@ -847,7 +923,8 @@ impl Check {
     /// From here on the check loses sight of this, so there can't be anything to deal with in it.
     fn plain(&mut self, kind: &Kind, span: Span) {
         match kind {
-            Kind::Plain | Kind::Truth | Kind::Err | Kind::Thing(_) => {}
+            Kind::Plain | Kind::Truth | Kind::Err => {}
+            Kind::Thing(thing) => self.fault(span, format!("I'd lose sight of the {thing} in here.")),
             Kind::Held(place) => {
                 let message = format!("The {} has to be dealt with, so I can't lose sight of it in here.", place.kind);
                 self.trouble.faults.insert(Fault::new(span, message).from(place.at));
@@ -864,23 +941,39 @@ impl Check {
                 }
             }
             Kind::Function(known) => {
+                if self.losing.contains(known) {
+                    return;
+                }
+                if self.losing.len() > DEEPEST {
+                    return self.fault(span, TOO_DEEP);
+                }
+                self.losing.push(known.clone());
                 let args = vec![Kind::Plain; known.function.params.len() + 1];
                 let shielded = std::mem::replace(&mut self.shielded, false);
                 let mut ways = Ways::default();
                 for (kind, state) in self.call(known.clone(), args, span, &State::default(), &mut ways) {
-                    if !matches!(kind, Kind::Function(_)) {
-                        self.plain(&kind, span);
-                    }
+                    self.plain(&kind, span);
                     ways.add(Way::Ended, state, span);
                 }
                 self.all_in(&ways);
                 self.shielded = shielded;
+                self.losing.pop();
             }
+        }
+    }
+
+    /// This is only read, and not kept, so it can be one of the things that are always there.
+    fn looked_at(&mut self, kind: &Kind, span: Span) {
+        if !matches!(kind, Kind::Thing(_)) {
+            self.plain(kind, span);
         }
     }
 
     fn unawaited(&mut self, kind: &Kind) {
         if let Kind::Wait(wait) = kind {
+            if words::find(wait.on, wait.name).is_some_and(|word| word.leaves == Leaves::Away) {
+                self.unwaited.insert(wait.on);
+            }
             self.fault(wait.span, "This takes a moment, and nobody's waiting for it. It needs an `await`.");
         }
     }
@@ -932,6 +1025,10 @@ fn fresh(state: &State, kind: &'static str, at: Span) -> Place {
         place.copy += 1;
     }
     place
+}
+
+fn holds_on(kind: &str) -> String {
+    format!("A function can be kept, or used twice, so it can't hold on to the {kind}.")
 }
 
 /// Could this word leave something to be dealt with, or use something up?

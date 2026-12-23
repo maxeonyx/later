@@ -1,0 +1,6 @@
+# Error: a child hands back a function that opens the tap
+nursery {
+  let child = spawn { { tap open } }
+  let run-it = child await
+  run-it()
+}

@@ -1,0 +1,4 @@
+# Error: there's no waiting for a time that's gone
+light on
+defer { light off }
+defer { sleep(-1) await }

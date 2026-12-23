@@ -29,7 +29,7 @@ pub enum Found<V> {
 }
 
 /// What a function calls the thing that flows into it.
-const FLOW: &str = "";
+pub const FLOW: &str = "";
 
 impl<V> Clone for Env<V> {
     fn clone(&self) -> Self {

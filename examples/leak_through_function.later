@@ -1,0 +1,3 @@
+# Error: a function gives back a function that opens the tap
+let mut opener = { { tap open } }
+opener()()

@@ -1,0 +1,7 @@
+# Each time round makes a function of its own
+fn down(n) {
+  if n == 0 { return { "the bottom" } }
+  down(n - 1)
+}
+let there = down(3)
+print(there())

@@ -89,7 +89,7 @@ impl Writer {
     fn statement(&mut self, around: Around, flames: &mut Vec<String>, out: &mut Vec<&'static str>) {
         let Around { depth, .. } = around;
         let nested = depth < 5;
-        match self.dice.below(25) {
+        match self.dice.below(29) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
                 self.line(depth, if thing == "light" { "light on" } else if thing == "tap" { "tap open" } else { "fridge open" });
@@ -204,6 +204,39 @@ impl Writer {
                 self.line(depth, "}");
                 let call = if self.dice.chance(30) { format!("defer {{ {name}() }}") } else { format!("{name}()") };
                 self.line(depth, &call);
+            }
+            // A function that's been through a list, a function, a group or a child, and then it's called.
+            25 | 26 if nested => {
+                let name = self.name();
+                let (before, after, call) = match self.dice.below(if around.in_nursery { 5 } else { 4 }) {
+                    0 => ("{", "}", format!("{name}()")),
+                    1 => ("[{", "}].[0]", format!("{name}()")),
+                    2 => ("fn() { {", "} }", format!("{name}()()")),
+                    3 => ("({", "} as it)", format!("{name}()")),
+                    _ => ("spawn { {", "} }", format!("let {name} = {name} await; {name}()")),
+                };
+                let mutable = if self.dice.chance(20) { "mut " } else { "" };
+                self.line(depth, &format!("let {mutable}{name} = {before} sleep(1) await"));
+                self.inside(Around { depth, in_nursery: around.in_nursery, in_fn: true, ..Around::default() }, 3);
+                self.line(depth, after);
+                self.line(depth, &call);
+            }
+            27 if nested => {
+                let (name, left) = (self.name(), self.name());
+                self.line(depth, &format!("fn {name}({left}) {{"));
+                self.line(depth + 1, &format!("if {left} == 0 {{ return }}"));
+                self.inside(Around { depth, in_nursery: around.in_nursery, in_fn: true, ..Around::default() }, 3);
+                self.line(depth + 1, &format!("{name}({left} - 1)"));
+                self.line(depth, "}");
+                self.line(depth, &format!("{name}(2)"));
+            }
+            28 if nested && around.in_nursery => {
+                let name = self.name();
+                self.line(depth, &format!("let {name} = spawn {{"));
+                self.inside(Around { depth, in_nursery: true, ..Around::default() }, 3);
+                self.line(depth, "}");
+                let wait = if self.dice.chance(30) { format!("defer {{ {name} await }}") } else { format!("{name} await") };
+                self.line(depth, &wait);
             }
             _ => self.line(depth, "sleep(1) await"),
         }

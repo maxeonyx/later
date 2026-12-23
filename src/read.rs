@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::fault::{Fault, Span};
 use crate::tree::{Act, Block, Catches, Does, Expr, Function, Kind, Name, Operator, Statement, With};
-use crate::words::{THINGS, is_word};
+use crate::words::{THINGS, cannot, is_word};
 
 /// Deeper than anyone writes by hand, and shallow enough for a browser's stack.
 const DEEPEST: usize = 150;
@@ -47,6 +47,34 @@ const SIGNS: &[&str] = &[
     "[", "]", "{", "}",
 ];
 
+/// What people's fingers write from other languages, and what it is here.
+const HABITS: &[(&str, &str)] = &[
+    ("//", "A comment starts with `#`."),
+    ("/*", "A comment starts with `#`."),
+    ("&&", "Write `and` for this."),
+    ("||", "Write `or` for this."),
+    ("|", "There's no `|` here. Things flow by themselves: `5 double`."),
+    ("!", "Write `not` for this."),
+    ("===", "Write `==` for this."),
+    ("=>", "A function is `{ + 1 }`, or `fn(x) { x + 1 }`."),
+    ("+=", "Write it out: `x = x + 1`."),
+    ("-=", "Write it out: `x = x - 1`."),
+    ("++", "Write it out: `x = x + 1`."),
+    ("'", STRAIGHT),
+    ("`", STRAIGHT),
+    ("“", STRAIGHT),
+    ("”", STRAIGHT),
+    ("for", "There's no `for`. A list can go to `each`, and `loop` goes round until a `break`."),
+    ("function", "Write `fn` for this."),
+    ("def", "Write `fn` for this."),
+    ("const", "Write `let` for this."),
+    ("var", "Write `let` for this, or `let mut` if it changes."),
+    ("try", "There's no `try`. `with error(e) { .. }` catches what goes wrong after it."),
+    ("null", "Write `nil` for this."),
+];
+const SPACED: &str = "A minus sign needs a space on each side.";
+const STRAIGHT: &str = "Text goes between straight quotes, like `\"this\"`.";
+
 struct Letters<'a> {
     text: &'a str,
     at: usize,
@@ -64,6 +92,16 @@ impl Letters<'_> {
         let rest = self.rest();
         self.at += rest.find(|letter| !wanted(letter)).unwrap_or(rest.len());
         &self.text[from..self.at]
+    }
+
+    fn sign(&self) -> Option<&'static str> {
+        SIGNS.iter().copied().find(|sign| self.rest().starts_with(sign))
+    }
+
+    /// A sign from somewhere else, unless it's the start of one that's ours.
+    fn habit(&self) -> Option<&'static (&'static str, &'static str)> {
+        let ours = self.sign().map_or(0, str::len);
+        HABITS.iter().find(|(sign, _)| sign.len() > ours && self.rest().starts_with(sign))
     }
 
     fn span(&self, from: usize) -> Span {
@@ -163,6 +201,9 @@ impl Letters<'_> {
                 self.at += 1;
                 let from = self.at - 1;
                 self.take(|letter| letter.is_ascii_digit());
+                if self.rest().starts_with('.') && self.rest()[1..].starts_with(|next: char| next.is_ascii_digit()) {
+                    return Err(Fault::new(self.span(from), "There are only whole numbers here."));
+                }
                 let digits = &self.text[from..self.at];
                 let number = digits.parse();
                 match number {
@@ -184,22 +225,21 @@ impl Letters<'_> {
                 let word = Name::from(&rest[..end]);
                 self.at += end;
                 What::Word(word)
-            } else if let Some(sign) = SIGNS.iter().find(|sign| self.rest().starts_with(**sign)) {
-                if hole && deep == 0 && *sign == "}" {
+            } else if let Some((habit, help)) = self.habit() {
+                self.at += habit.len();
+                return Err(Fault::new(self.span(from), *help));
+            } else if let Some(sign) = self.sign() {
+                if hole && deep == 0 && sign == "}" {
                     tokens.push(Token { what: What::End, span: self.span(from), new_line, spaced });
                     self.at += 1;
                     return Ok(tokens);
                 }
-                deep += i32::from(*sign == "{") - i32::from(*sign == "}");
+                deep += i32::from(sign == "{") - i32::from(sign == "}");
                 self.at += sign.len();
                 What::Sign(sign)
             } else {
                 self.at += letter.len_utf8();
-                let help = match letter {
-                    '|' => "There's no `|` here. Things flow by themselves: `5 double`.",
-                    _ => "I can't read this.",
-                };
-                return Err(Fault::new(self.span(from), help));
+                return Err(Fault::new(self.span(from), "I can't read this."));
             };
             tokens.push(Token { what, span: self.span(from), new_line, spaced });
         }
@@ -210,6 +250,8 @@ impl Letters<'_> {
 enum Is {
     Function,
     Fixed,
+    /// It wasn't started with a `let`: it's a function's parameter, or it's after an `as`.
+    Given,
     Changing,
 }
 
@@ -331,14 +373,17 @@ impl Reader {
     }
 
     fn want(&mut self, sign: &str, why: &str) -> Read<Span> {
-        if self.is_sign(sign) { Ok(self.next().span) } else { Err(Fault::new(self.peek().span, why)) }
+        if self.is_sign(sign) {
+            return Ok(self.next().span);
+        }
+        Err(Fault::new(self.peek().span, self.hint().unwrap_or_else(|| why.into())))
     }
 
     fn name(&mut self, why: &str) -> Read<Name> {
         let token = self.next();
         match token.what {
-            What::Word(word) if NOT_YET.contains(&&*word) => Err(not_yet(token.span, &word)),
-            What::Word(word) if !KEYWORDS.contains(&&*word) => Ok(word),
+            What::Word(word) if !KEYWORDS.contains(&&*word) && !NOT_YET.contains(&&*word) => Ok(word),
+            What::Word(word) => Err(Fault::new(token.span, format!("`{word}` already means something, so it can't be a name."))),
             _ => Err(Fault::new(token.span, why)),
         }
     }
@@ -406,12 +451,24 @@ impl Reader {
         Ok(statements)
     }
 
+    /// Something better to say about what's here than that it's in the wrong place.
+    fn hint(&self) -> Option<String> {
+        let help = match (&self.peek().what, self.tokens.get(self.at + 1).map(|next| &next.what)) {
+            (What::Int(..0), _) => SPACED,
+            (What::Sign("["), _) => "To look inside a list, write `.[0]`.",
+            (What::Sign("="), _) => "To see if two things are the same, write `==`.",
+            (What::Sign("."), Some(What::Word(word))) if is_word(word) => return Some(format!("Use a space here, and not a `.`: `tap open`, not `tap.{word}`.")),
+            (What::Sign(":"), _) => "Types aren't built yet.",
+            (What::Sign("."), _) => "Objects aren't built yet, so there are no fields to look in.",
+            _ => return None,
+        };
+        Some(help.into())
+    }
+
     fn unexpected(&self) -> Fault {
         let token = self.peek();
         let message = match &token.what {
-            What::Int(number) if *number < 0 => "A minus sign needs a space on each side.".to_string(),
-            What::Sign("[") => "To look inside a list, write `.[0]`.".to_string(),
-            What::Sign(".") => "Objects aren't built yet, so there are no fields to look in.".to_string(),
+            _ if self.hint().is_some() => self.hint().unwrap_or_default(),
             What::Sign(sign) => format!("I didn't expect `{sign}` here."),
             What::Word(word) => format!("I didn't expect `{word}` here."),
             What::End => "It stops too soon.".to_string(),
@@ -426,12 +483,16 @@ impl Reader {
     }
 
     fn body(&mut self, inside: Inside, params: &[Name], flows: bool) -> Read<Rc<Block>> {
-        let open = self.want("{", "I need a `{` here.")?;
+        let before = self.last().end;
+        let open = self.want("{", "I need a `{` here.").map_err(|fault| match self.peek().new_line {
+            true => Fault { span: Span { start: before, end: before }, ..fault },
+            false => fault,
+        })?;
         let outside = std::mem::replace(&mut self.inside, inside);
         let taken_brace = std::mem::replace(&mut self.taken_brace, false);
         let known = self.names.len();
         for param in params {
-            self.know(param, Is::Fixed);
+            self.know(param, Is::Given);
         }
         self.deeper(open)?;
         let statements = self.statements("}", flows)?;
@@ -512,14 +573,15 @@ impl Reader {
             }
             _ if matches!(self.tokens[(self.at + 1).min(self.tokens.len() - 1)].what, What::Sign("=")) => {
                 let name = self.name("I can't change this.")?;
-                match self.known(&name) {
-                    Some(Is::Changing) => {}
-                    Some(_) => {
-                        let help = format!("`{name}` can't change. It would need to start as `let mut {name}`.");
-                        self.faults.push(Fault::new(start.span, help));
-                    }
-                    None => self.faults.push(self.unknown(start.span, &name)),
-                }
+                let help = match self.known(&name) {
+                    Some(Is::Changing) => None,
+                    Some(Is::Fixed) => Some(format!("`{name}` can't change. It would need to start as `let mut {name}`.")),
+                    Some(Is::Given) => Some(format!("`{name}` can't change. `let mut {name} = {name}` makes one that can.")),
+                    Some(Is::Function) => Some(format!("`{name}` is a function, and it can't change.")),
+                    None if is_word(&name) || THINGS.contains(&&*name) => Some(format!("`{name}` is always there, and it can't change.")),
+                    None => Some(format!("There's no `{name}` yet. It would need to start as `let mut {name}`.")),
+                };
+                self.faults.extend(help.map(|help| Fault::new(start.span, help)));
                 self.next();
                 Ok(Does::Set { name, value: self.expr(false)? })
             }
@@ -575,7 +637,7 @@ impl Reader {
         } else {
             let known = self.names.len();
             for param in &params {
-                self.know(param, Is::Fixed);
+                self.know(param, Is::Given);
             }
             let value = self.expr(true)?;
             self.names.truncate(known);
@@ -588,9 +650,12 @@ impl Reader {
 
     /// One line's worth: something, and then everything it flows into.
     fn expr(&mut self, flows: bool) -> Read<Rc<Expr>> {
+        let deep = self.deep;
         self.deeper(self.peek().span)?;
         let mut left = self.head(flows)?;
         loop {
+            // Each thing it flows into is around everything so far.
+            self.deeper(self.peek().span)?;
             let mut token = self.peek().clone();
             // What flows into a function has no text of its own, so what it meets starts the line.
             token.new_line &= !matches!(left.kind, Kind::Flow);
@@ -629,7 +694,7 @@ impl Reader {
                 What::Word(word) if &**word == "as" && !token.new_line => {
                     self.next();
                     let name = self.name("I need a name here.")?;
-                    self.know(&name, Is::Fixed);
+                    self.know(&name, Is::Given);
                     self.act(from, Act::As(name), vec![left])
                 }
                 What::Word(word) if !KEYWORDS.contains(&&**word) && !token.new_line => {
@@ -637,7 +702,7 @@ impl Reader {
                     if NOT_YET.contains(&&**word) {
                         return Err(not_yet(token.span, word));
                     }
-                    let to = self.called(token.span, word);
+                    let to = self.called(token.span, word, &left)?;
                     let mut parts = vec![to, left];
                     self.arguments(&mut parts)?;
                     self.act(from, Act::Call { flows: true }, parts)
@@ -655,7 +720,7 @@ impl Reader {
                 _ => break,
             };
         }
-        self.deep -= 1;
+        self.deep = deep;
         Ok(left)
     }
 
@@ -664,16 +729,19 @@ impl Reader {
     }
 
     /// Something to be called: one of the program's names, or a word.
-    fn called(&mut self, span: Span, name: &Name) -> Rc<Expr> {
+    fn called(&mut self, span: Span, name: &Name, left: &Expr) -> Read<Rc<Expr>> {
         let kind = if self.using(name).is_some() && !(is_word(name) && THINGS.contains(&&**name)) {
             Kind::Name(name.clone())
         } else if is_word(name) {
             Kind::Word(name.clone())
+        } else if THINGS.contains(&&**name) {
+            return Err(Fault::new(span, format!("The {name} goes first, and then what to do with it, like `tap open`.")));
+        } else if let Kind::Thing(thing) = &left.kind {
+            return Err(Fault::new(span, cannot(name, thing)));
         } else {
-            self.faults.push(self.unknown(span, name));
-            Kind::Nil
+            self.unknown(span, name)?
         };
-        Rc::new(Expr { span, kind })
+        Ok(Rc::new(Expr { span, kind }))
     }
 
     /// `(a, b)`, straight after a name.
@@ -708,7 +776,11 @@ impl Reader {
             return Ok(Rc::new(Expr { span: start, kind: Kind::Flow }));
         }
         if acts {
-            return Err(Fault::new(token.span, "Nothing flows into this from its left."));
+            let help = match &token.what {
+                What::Word(word) if **word == *"await" => "`await` goes after what it waits for, like `kettle fill await`.",
+                _ => "Nothing flows into this from its left.",
+            };
+            return Err(Fault::new(token.span, help));
         }
         let What::Word(word) = &token.what else {
             return self.operand();
@@ -767,7 +839,9 @@ impl Reader {
             What::Sign("{") if !self.taken_brace => self.anonymous(),
             What::Sign("-") => {
                 self.next();
+                self.deeper(from)?;
                 let value = self.operand()?;
+                self.deep -= 1;
                 Ok(self.act(from, Act::Negate, vec![value]))
             }
             What::Word(word) => self.word(token.span, &word),
@@ -783,7 +857,9 @@ impl Reader {
             "true" => plain(Kind::Bool(true)),
             "false" => plain(Kind::Bool(false)),
             "not" => {
+                self.deeper(from)?;
                 let value = self.operand()?;
+                self.deep -= 1;
                 Ok(self.act(from, Act::Not, vec![value]))
             }
             "fn" => {
@@ -861,8 +937,7 @@ impl Reader {
         } else if is_word(word) {
             Kind::Word(word.clone())
         } else {
-            self.faults.push(self.unknown(from, word));
-            Kind::Nil
+            self.unknown(from, word)?
         };
         let mut parts = vec![Rc::new(Expr { span: from, kind })];
         // What a call comes to can be called straight away: `f(1)(2)`.
@@ -872,14 +947,19 @@ impl Reader {
         Ok(parts.remove(0))
     }
 
-    fn unknown(&self, span: Span, name: &str) -> Fault {
-        let near = |known: &&str| -> bool { far(known, name) <= name.len() / 3 };
-        let names: BTreeSet<&str> = self.names.iter().map(|(known, _)| &**known).collect();
-        let help = match names.into_iter().chain(THINGS.iter().copied()).find(near) {
-            Some(known) => format!("I don't know `{name}`. Did you mean `{known}`?"),
-            None => format!("I don't know `{name}`."),
-        };
-        Fault::new(span, help)
+    /// Nobody knows this name. Unless it's a habit from somewhere else, there might be more like it further on.
+    fn unknown(&mut self, span: Span, name: &str) -> Read<Kind> {
+        if let Some((_, help)) = HABITS.iter().find(|(habit, _)| *habit == name) {
+            return Err(Fault::new(span, *help));
+        }
+        if name.split_once('-').is_some_and(|(left, right)| self.known(left).and(self.known(right)).is_some()) {
+            return Err(Fault::new(span, SPACED));
+        }
+        let names: BTreeSet<&str> = self.names.iter().map(|(known, _)| &**known).chain(THINGS.iter().copied()).collect();
+        let near = names.into_iter().filter(|known| far(known, name) <= name.len() / 3).min_by_key(|known| far(known, name));
+        let help = near.map(|known| format!(" Did you mean `{known}`?")).unwrap_or_default();
+        self.faults.push(Fault::new(span, format!("I don't know `{name}`.{help}")));
+        Ok(Kind::Nil)
     }
 
     fn anonymous(&mut self) -> Read<Rc<Expr>> {

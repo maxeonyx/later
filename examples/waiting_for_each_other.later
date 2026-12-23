@@ -1,0 +1,14 @@
+# Two children each wait for the other, while they tidy up
+let mut other = nil
+light on
+defer { light off }
+nursery {
+  let first = spawn {
+    defer { other await }
+    sleep(10) await
+  }
+  other = spawn {
+    defer { first await }
+    sleep(10) await
+  }
+}

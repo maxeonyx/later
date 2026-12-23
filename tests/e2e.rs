@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use later::value::End;
 use later::world::{Meddling, run};
 
 fn examples() -> PathBuf {
@@ -98,6 +99,56 @@ fn nothing_is_left_out_whenever_an_example_stops() {
         programs += 1;
     }
     println!("{programs} examples, stopped at {stops} moments, and {failures} words went wrong");
+}
+
+/// A function that comes back round by way of a value gets as deep as it can, holding something at each step.
+#[test]
+fn what_was_put_off_at_the_deepest_is_still_done() {
+    let program = later::read("let down = { as me; let file = open(\"x\"); defer { file close }; me me; nil }\ndown down").expect("it reads");
+    assert_eq!(later::check(&program), Ok(()));
+    let ran = run(&program, &Meddling::default(), 10);
+    assert!(matches!(&ran.end, Some(End::Failed(failure)) if failure.message == "This goes too deep."));
+    assert_eq!(ran.world.out, Default::default());
+}
+
+/// What's wrong, what it says, and what they'd have if they did as it says.
+#[test]
+fn a_message_says_what_to_write() {
+    let all = [
+        ("// tea", "A comment starts with `#`.", "# tea"),
+        ("print(true && not false)", "Write `and` for this.", "print(true and not false)"),
+        ("print(“hello”)", "Text goes between straight quotes, like `\"this\"`.", "print(\"hello\")"),
+        ("let mut n = 1\nn += 1", "Write it out: `x = x + 1`.", "let mut n = 1\nn = n + 1"),
+        ("sleep(1.5) await", "There are only whole numbers here.", "sleep(1) await"),
+        ("let a = 2\nprint(a-a)", "A minus sign needs a space on each side.", "let a = 2\nprint(a - a)"),
+        ("print([1][0])", "To look inside a list, write `.[0]`.", "print([1].[0])"),
+        ("if 1 = 1 { print(1) }", "To see if two things are the same, write `==`.", "if 1 == 1 { print(1) }"),
+        ("for x in [1] { print(x) }", "There's no `for`. A list can go to `each`, and `loop` goes round until a `break`.", "[1] each({ print })"),
+        ("kettle.fill await", "Use a space here, and not a `.`: `tap open`, not `tap.fill`.", "kettle fill await"),
+        ("fill kettle", "The kettle goes first, and then what to do with it, like `tap open`.", "kettle fill await"),
+        ("await kettle fill", "`await` goes after what it waits for, like `kettle fill await`.", "kettle fill await"),
+        ("kettle boil", "I can't `boil` the kettle. There's `kettle fill`.", "kettle fill await"),
+        ("kettle fill", "This takes a moment, and nobody's waiting for it. It needs an `await`.", "kettle fill await"),
+        ("fn more(n) { n = n + 1 }", "`n` can't change. `let mut n = n` makes one that can.", "fn more(n) { let mut n = n; n = n + 1 }"),
+        ("n = 1", "There's no `n` yet. It would need to start as `let mut n`.", "let mut n = 1"),
+        ("let match = 1", "`match` already means something, so it can't be a name.", "let the-match = 1"),
+        ("tap open\ndefer { tap close }", "This takes a moment, and nobody's waiting for it. It needs an `await`.", "tap open\ndefer { tap close await }"),
+        ("light on\nprint(1)", "Nobody ever says `light off`.", "light on\ndefer { light off }\nprint(1)"),
+        (
+            "let flame = matchbox strike\nfn light-it() { ring light(flame) }",
+            "A function can be kept, or used twice, so it can't hold on to the flame.",
+            "let flame = matchbox strike\nfn light-it(flame) { flame blow-out }\nlight-it(flame)",
+        ),
+    ];
+    let trouble = |text: &str| -> Vec<String> {
+        let faults = later::read(text).and_then(|program| later::check(&program)).err().unwrap_or_default();
+        faults.into_iter().map(|fault| fault.message).collect()
+    };
+    for (wrong, says, right) in all {
+        let said = trouble(wrong);
+        assert!(said.iter().any(|said| said == says), "{wrong}\nsays {said:?}");
+        assert_eq!(trouble(right), [""; 0], "{right}");
+    }
 }
 
 // =============================================================================
@@ -864,7 +915,7 @@ fn test_error_undefined_variable() {
 
 #[test]
 fn test_error_type_mismatch() {
-    expect_error("error_type_mismatch.later", "I can't do this with a number and some text");
+    expect_error("error_type_mismatch.later", "Only text adds to text");
 }
 
 #[test]
@@ -2439,4 +2490,48 @@ fn test_symbol_equality() {
 fn test_symbol_drop() {
     // The built-in drop symbol for auto-cleanup
     expect_output("symbol_drop.later", "dropped");
+}
+
+// =============================================================================
+// Programs that tried to catch it out
+// =============================================================================
+
+#[test]
+fn test_leak_through_child() {
+    expect_error("leak_through_child.later", "Nobody ever says `tap close`.");
+}
+
+#[test]
+fn test_leak_through_function() {
+    expect_error("leak_through_function.later", "Nobody ever says `tap close`.");
+}
+
+#[test]
+fn test_leak_through_list() {
+    expect_error("leak_through_list.later", "I'd lose sight of the tap in here.");
+}
+
+#[test]
+fn test_waiting_for_each_other() {
+    expect_error("waiting_for_each_other.later", "Everyone here is waiting for each other.");
+}
+
+#[test]
+fn test_recursion_gives_function() {
+    expect_output("recursion_gives_function.later", "the bottom");
+}
+
+#[test]
+fn test_many_ways() {
+    expect_output("many_ways.later", "done");
+}
+
+#[test]
+fn test_too_big() {
+    expect_error("too_big.later", "This got too big for me.");
+}
+
+#[test]
+fn test_sleep_backwards() {
+    expect_error("sleep_backwards.later", "I can't sleep for -1.");
 }
