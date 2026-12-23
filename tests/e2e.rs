@@ -233,6 +233,28 @@ fn a_message_is_about_the_right_line() {
             "fn down() { down() }\nlight on\nwith cancel() { light off }\ndown()\nlight off",
             "line 1: If this goes wrong, nobody says `light off`. (from line 2)",
         ),
+        (
+            "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith error(e) { light off; throw(e) }\nchild await\nlight off\n}",
+            "line 5: If it's stopped here, nobody says `light off`. (from line 3)",
+        ),
+        (
+            "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith cancel() { light off }\nchild await\nlight off\n}",
+            "line 5: If this goes wrong, nobody says `light off`. (from line 3)",
+        ),
+        // A child that's been stopped gives nothing, and the `let` is the first to use that.
+        (
+            "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith cancel() { light off }\nlet x = (with error(e) { nil }; child await)\nlight off\n}",
+            "line 5: If this goes wrong, nobody says `light off`. (from line 3)",
+        ),
+        // On the way out by a `break`, a nursery still waits.
+        (
+            "loop {\nlight on\nwith error(e) { light off; throw(e) }\nnursery {\nspawn { sleep(1) await }\nbreak\n}\n}\nlight off",
+            "line 7: If it's stopped here, nobody says `light off`. (from line 2)",
+        ),
+        (
+            "loop {\nlight on\nwith cancel() { light off }\nnursery {\nspawn { sleep(1) await }\nbreak\n}\n}\nlight off",
+            "line 7: If a child goes wrong here, nobody says `light off`. (from line 2)",
+        ),
     ];
     for (text, says) in all {
         let said: Vec<String> = faults(text).iter().map(|fault| fault.show(text)).collect();
@@ -427,7 +449,7 @@ fn test_linear_consumed_ok() {
 #[test]
 fn test_linear_conditional_consume_error() {
     // Linear value consumed in only one branch should error
-    expect_error("linear_conditional.later", "Nobody ever says `file close`");
+    expect_error("linear_conditional.later", "It can get to the end, and nobody's said `file close`");
 }
 
 #[test]
@@ -1310,7 +1332,7 @@ fn test_linear_in_match() {
 #[test]
 fn test_linear_in_match_error() {
     // Pattern match on linear with unconsumed branch
-    expect_error("linear_match_error.later", "Nobody ever says `file close`");
+    expect_error("linear_match_error.later", "It can get to the end, and nobody's said `file close`");
 }
 
 // =============================================================================
@@ -1790,7 +1812,7 @@ fn test_linear_conditional_both_branches_consume() {
 #[test]
 fn test_linear_conditional_only_one_branch_error() {
     // If only one branch consumes, that's an error
-    expect_error("linear_if_partial.later", "Nobody ever says `file close`");
+    expect_error("linear_if_partial.later", "It can get to the end, and nobody's said `file close`");
 }
 
 #[test]

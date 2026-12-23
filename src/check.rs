@@ -231,7 +231,7 @@ struct Check {
     named: BTreeMap<(Env<Kind>, Name, Option<Kind>), Env<Kind>>,
     neighbours: BTreeMap<(Env<Kind>, *const Vec<Rc<Function>>), Env<Kind>>,
     /// The things that somebody deals with somewhere, by where they came from, and each word that does it.
-    dealt: BTreeMap<(&'static str, Span), BTreeMap<Span, &'static Word>>,
+    dealt: BTreeMap<(&'static str, Span), BTreeMap<Span, Dealt>>,
     /// Where nurseries wait for their children.
     braces: BTreeSet<Span>,
     /// The `defer` or `with` being followed, if there's one.
@@ -256,6 +256,12 @@ pub fn check(program: &Program) -> Result<(), Vec<Fault>> {
         }
         check = Check { round: check.round, ..Check::default() };
     }
+}
+
+#[derive(Clone, Copy)]
+struct Dealt {
+    word: &'static Word,
+    in_defer: bool,
 }
 
 /// How a `defer` or a `with` was got to, and with what.
@@ -298,6 +304,9 @@ impl Check {
                 }
                 Way::Failed if self.dealt.contains_key(&(kind, from)) => {
                     Fault::new(span, format!("If this goes wrong, nobody says {put_away}.")).from(from)
+                }
+                Way::Ended if self.dealt.contains_key(&(kind, from)) => {
+                    Fault::new(from, format!("It can get to the end, and nobody's said {put_away}."))
                 }
                 Way::Failed | Way::Ended => Fault::new(from, format!("Nobody ever says {put_away}.")),
                 _ => Fault::new(span, format!("This leaves, and nobody's said {put_away}.")).from(from),
@@ -884,13 +893,14 @@ impl Check {
     /// A word the world has heard. Either it's done, or it went wrong and what it used up is gone all the same.
     fn said(&mut self, word: &'static Word, held: Option<&Place>, takes: Option<&Place>, span: Span, state: &State) -> Vec<(Kind, State)> {
         let mut after = state.clone();
+        let dealt = Dealt { word, in_defer: self.after.as_ref().is_some_and(|after| after.when.is_none()) };
         let (put_away, used) = if word.leaves == Leaves::Away { (held, None) } else { (None, held) };
         for place in takes.into_iter().chain(put_away) {
             let again = after.tried.remove(place);
             match after.held.insert(place.clone(), Hold::Gone) {
                 Some(Hold::Gone) if !again => self.fault(span, format!("The {} has already been dealt with.", place.kind)),
                 Some(Hold::Lent) => self.fault(span, format!("A child might still be using the {} here.", place.kind)),
-                Some(_) => drop(self.dealt.entry((place.kind, place.at)).or_default().insert(span, word)),
+                Some(_) => drop(self.dealt.entry((place.kind, place.at)).or_default().insert(span, dealt)),
                 None => self.fault(span, holds_on(place.kind)),
             }
         }
@@ -902,7 +912,7 @@ impl Check {
         if word.leaves == Leaves::Away
             && let Some(from) = after.out.remove(word.on)
         {
-            self.dealt.entry((word.on, from)).or_default().insert(span, word);
+            self.dealt.entry((word.on, from)).or_default().insert(span, dealt);
         }
         let mut wrong = after.clone();
         wrong.tried.extend(put_away.cloned());
@@ -1096,7 +1106,7 @@ impl Check {
     /// This names what's already been dealt with. In a `defer` or a `with`, it can be some other line that's to blame.
     fn too_late(&mut self, name: &Name, place: &Place, at: Span) {
         let words = self.dealt.get(&(place.kind, place.at)).cloned().unwrap_or_default();
-        let others: Vec<(Span, &Word)> = words.into_iter().filter(|(from, _)| from.to(at) != *from).collect();
+        let others: Vec<(Span, Dealt)> = words.into_iter().filter(|(from, _)| from.to(at) != *from).collect();
         let nearest = |to: Span| others.iter().rfind(|(from, _)| *from < to).or(others.first());
         let as_written = |word: &str| format!("`{name} {word}`");
         let after = self.after.as_ref().filter(|after| gone(&after.state, place));
@@ -1104,13 +1114,17 @@ impl Check {
         let fault = match (after.map(|after| after.when), later) {
             (Some(Some((when, span))), _) => {
                 let this = self.saying.as_ref().map_or("this".into(), |word| as_written(word));
-                let by = nearest(span).map_or("something".into(), |(_, word)| {
-                    if word.takes.is_some() { word.shown() } else { as_written(word.name) }
-                });
-                // If it's this that uses it up, there's nothing to keep the `with` from.
-                let itself = nearest(span).is_some_and(|(from, _)| span.to(*from) == span);
-                let help = if itself { "" } else { " Put the `with`, and what it's for, in `( )`." };
-                Fault::new(span, format!("{when}, it's too late for {this}: {by} has already dealt with it.{help}")).from(at)
+                let why = match nearest(span) {
+                    Some((_, Dealt { in_defer: true, .. })) => format!("a `defer` deals with `{name}` first."),
+                    Some((from, Dealt { word, .. })) => {
+                        let by = if word.takes.is_some() { word.shown() } else { as_written(word.name) };
+                        // If it's this that uses it up, there's nothing to keep the `with` from.
+                        let help = if span.to(*from) == span { "" } else { " Put the `with`, and what it's for, in `( )`." };
+                        format!("{by} has already dealt with it.{help}")
+                    }
+                    None => "it's already been dealt with.".into(),
+                };
+                Fault::new(span, format!("{when}, it's too late for {this}: {why}")).from(at)
             }
             (Some(None), Some((from, _))) => {
                 Fault::new(*from, format!("A `defer` deals with `{name}` at the end, so it can't be dealt with here.")).from(at)

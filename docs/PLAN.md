@@ -80,7 +80,7 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **What counts?** What a word puts out (`tap open`) until a word puts it away, and what a word gives (`matchbox strike`, `listen`) until something uses it up.
 - **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either. That's the price of having no borrowing, which [comes next](#next-borrowing).
 - **Do files close themselves?** Not yet. The vision's File has `drop`, and the core has none, so it asks for `defer { file close }`.
-- **Can what a `defer` deals with be dealt with sooner?** No. The `defer` has said it will, so a `file close` before it is refused.
+- **Can a file be closed before the `defer` that closes it?** No. The `defer` has said it will.
 - **Defer capture semantics**: a `defer` sees variables as they are when it runs. `defer_capture` says so and `many_defers` says otherwise.
 
 **Reading**
