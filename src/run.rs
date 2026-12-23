@@ -11,9 +11,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::env::{Env, Found};
 use crate::fault::Span;
 use crate::tree::{Act, Block, Catches, Does, Expr, Kind, Operator, With};
-use crate::value::{Closure, End, Env, Failure, Handle, Thing, Value, Wait};
+use crate::value::{Closure, End, Failure, Handle, Thing, Value, Wait};
 use crate::words::{self, Leaves, Word};
 use crate::{PRELUDE, Program};
 
@@ -68,7 +69,7 @@ enum For {
 /// What a task does next.
 enum Next {
     Work(Rc<Expr>, Here),
-    Enter(Rc<Block>, Env),
+    Enter(Rc<Block>, Env<Value>),
     Give(Value),
     Leave(Exit),
     Call(Rc<Closure>, Vec<Value>, Span),
@@ -84,11 +85,11 @@ enum Exit {
 }
 
 /// The names in sight at this point in a block.
-type Here = Rc<RefCell<Env>>;
+type Here = Rc<RefCell<Env<Value>>>;
 
 enum Undo {
-    Defer(Rc<Block>, Env, Span),
-    With(Rc<With>, Env, Span),
+    Defer(Rc<Block>, Env<Value>, Span),
+    With(Rc<With>, Env<Value>, Span),
 }
 
 #[derive(Default)]
@@ -272,7 +273,7 @@ impl Machine {
         }
     }
 
-    fn enter(&mut self, task: &mut Task, block: Rc<Block>, env: Env, children: Option<Children>) -> State {
+    fn enter(&mut self, task: &mut Task, block: Rc<Block>, env: Env<Value>, children: Option<Children>) -> State {
         if task.frames.len() > DEEPEST {
             return fail(task, block.span, "This goes too deep.");
         }
@@ -322,7 +323,8 @@ impl Machine {
                 give(Value::Thing(Thing { kind, id: 0 }))
             }
             Kind::Name(name) => match env().get(name) {
-                Some(value) => give(value),
+                Some(Found::Value(value)) => give(value),
+                Some(Found::Function(function, env)) => give(Value::Function(Rc::new(Closure { function, env }))),
                 None => fail(task, expr.span, format!("I don't know `{name}`.")),
             },
             Kind::Flow => match env().flow() {
@@ -565,7 +567,7 @@ impl Machine {
         }
     }
 
-    fn spawn(&mut self, task: &mut Task, body: &Rc<Block>, env: Env, span: Span) -> State {
+    fn spawn(&mut self, task: &mut Task, body: &Rc<Block>, env: Env<Value>, span: Span) -> State {
         let nearest = |frames: &[Frame]| frames.iter().rposition(|frame| matches!(frame, Frame::Block { children: Some(_), .. }));
         let id = self.count;
         let mut found = nearest(&task.frames).map(|depth| (task.handle.id, depth));

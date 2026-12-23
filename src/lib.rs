@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+mod check;
+mod env;
 pub mod fault;
 mod read;
 pub mod run;
@@ -14,7 +16,7 @@ pub mod words;
 pub mod world;
 
 
-pub fn check(_: &Program) -> Result<(), Vec<Fault>> { Ok(()) }
+pub use check::check;
 pub use fault::{Fault, Span};
 pub use run::{Event, Machine};
 use tree::{Block, Does, Function, Name};

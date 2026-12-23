@@ -1,5 +1,6 @@
 //! A program, once it's been read.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::fault::Span;
@@ -50,6 +51,8 @@ pub struct Function {
     pub span: Span,
     /// It calls itself, perhaps by way of its neighbours.
     pub goes_round: bool,
+    /// The names from outside that it uses.
+    pub captures: BTreeSet<Name>,
 }
 
 #[derive(Debug)]

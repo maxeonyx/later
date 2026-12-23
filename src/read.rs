@@ -234,6 +234,8 @@ pub struct Reader {
     faults: Vec<Fault>,
     /// The functions named since this was last emptied.
     mentioned: BTreeSet<Name>,
+    /// For each function being read, how many names there were outside it, and which of them it uses.
+    captures: Vec<(usize, BTreeSet<Name>)>,
 }
 
 /// Reads a program whose text starts at `base`, which can already see `known`.
@@ -248,6 +250,7 @@ pub fn read(text: &str, base: usize, known: &[Name]) -> Result<Block, Vec<Fault>
         taken_brace: false,
         faults: Vec::new(),
         mentioned: BTreeSet::new(),
+        captures: Vec::new(),
     };
     let whole = Span { start: base, end: base + text.len() };
     match reader.statements("", false) {
@@ -318,6 +321,18 @@ impl Reader {
         if **name != *"_" {
             self.names.push((name.clone(), is));
         }
+    }
+
+    /// A name that's about to be used.
+    fn using(&mut self, name: &Name) -> Option<Is> {
+        self.mentioned.insert(name.clone());
+        let at = self.names.iter().rposition(|(known, _)| known == name)?;
+        for (outside, captures) in &mut self.captures {
+            if at < *outside {
+                captures.insert(name.clone());
+            }
+        }
+        Some(self.names[at].1)
     }
 
     fn known(&self, name: &str) -> Option<Is> {
@@ -518,6 +533,7 @@ impl Reader {
             self.want(")", "I need a `)` here.")?;
         }
         let inside = Inside { function: true, nursery: self.inside.nursery, ..Inside::default() };
+        self.captures.push((self.names.len(), BTreeSet::new()));
         let body = if self.is_sign("{") {
             self.body(inside, &params, true)?
         } else {
@@ -530,7 +546,8 @@ impl Reader {
             Rc::new(Block { span: value.span, statements: vec![Statement { span: value.span, does: Does::Expr(value) }] })
         };
         let span = from.to(body.span);
-        Ok(Function { name, params, body, span, goes_round: false })
+        let captures = self.captures.pop().map(|(_, captures)| captures).unwrap_or_default();
+        Ok(Function { name, params, body, span, goes_round: false, captures })
     }
 
     /// One line's worth: something, and then everything it flows into.
@@ -610,8 +627,7 @@ impl Reader {
 
     /// Something to be called: one of the program's names, or a word.
     fn called(&mut self, span: Span, name: &Name) -> Rc<Expr> {
-        self.mentioned.insert(name.clone());
-        let kind = if self.known(name).is_some() && !(is_word(name) && THINGS.contains(&&**name)) {
+        let kind = if self.using(name).is_some() && !(is_word(name) && THINGS.contains(&&**name)) {
             Kind::Name(name.clone())
         } else if is_word(name) {
             Kind::Word(name.clone())
@@ -798,8 +814,7 @@ impl Reader {
     }
 
     fn named(&mut self, from: Span, word: &Name) -> Read<Rc<Expr>> {
-        self.mentioned.insert(word.clone());
-        let kind = if self.known(word).is_some() {
+        let kind = if self.using(word).is_some() {
             Kind::Name(word.clone())
         } else if THINGS.contains(&&**word) {
             Kind::Thing(word.clone())
@@ -836,9 +851,11 @@ impl Reader {
             return Err(Fault::new(self.peek().span, "This looks like an object, and they aren't built yet."));
         }
         let inside = Inside { function: true, nursery: self.inside.nursery, ..Inside::default() };
+        self.captures.push((self.names.len(), BTreeSet::new()));
         let body = self.body(inside, &[], true)?;
+        let captures = self.captures.pop().map(|(_, captures)| captures).unwrap_or_default();
         let span = body.span;
-        let function = Rc::new(Function { name: None, params: Vec::new(), body, span, goes_round: false });
+        let function = Rc::new(Function { name: None, params: Vec::new(), body, span, goes_round: false, captures });
         Ok(Rc::new(Expr { span, kind: Kind::Function(function) }))
     }
 

@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::fmt::{self, Display};
 use std::rc::Rc;
 
+use crate::env::Env;
 use crate::fault::Span;
 use crate::tree::{Function, Name};
 use crate::words::Word;
@@ -79,94 +80,7 @@ impl Failure {
 
 pub struct Closure {
     pub function: Rc<Function>,
-    pub env: Env,
-}
-
-/// The names in sight, the nearest first. Nothing that's already been captured changes when one is added.
-#[derive(Clone, Default)]
-pub struct Env(Option<Rc<Known>>);
-
-struct Known {
-    name: Name,
-    slot: Slot,
-    up: Env,
-}
-
-enum Slot {
-    Fixed(Value),
-    Changing(RefCell<Value>),
-    Functions(Rc<Vec<Rc<Function>>>),
-    Nothing,
-}
-
-/// What a function calls the thing that flows into it.
-const FLOW: &str = "";
-
-impl Env {
-    fn with(&self, name: Name, slot: Slot) -> Env {
-        Env(Some(Rc::new(Known { name, slot, up: self.clone() })))
-    }
-
-    pub fn fixed(&self, name: &Name, value: Value) -> Env {
-        self.with(name.clone(), Slot::Fixed(value))
-    }
-
-    pub fn changing(&self, name: &Name, value: Value) -> Env {
-        self.with(name.clone(), Slot::Changing(RefCell::new(value)))
-    }
-
-    pub fn functions(&self, functions: &Rc<Vec<Rc<Function>>>) -> Env {
-        self.with(FLOW.into(), Slot::Functions(functions.clone()))
-    }
-
-    pub fn flowing(&self, value: Option<Value>) -> Env {
-        self.with(FLOW.into(), value.map_or(Slot::Nothing, Slot::Fixed))
-    }
-
-    pub fn flow(&self) -> Option<Value> {
-        let mut at = self;
-        while let Some(known) = &at.0 {
-            match &known.slot {
-                Slot::Fixed(value) if &*known.name == FLOW => return Some(value.clone()),
-                Slot::Nothing => return None,
-                _ => at = &known.up,
-            }
-        }
-        None
-    }
-
-    pub fn get(&self, name: &str) -> Option<Value> {
-        let mut at = self;
-        while let Some(known) = &at.0 {
-            match &known.slot {
-                Slot::Fixed(value) if *known.name == *name => return Some(value.clone()),
-                Slot::Changing(value) if *known.name == *name => return Some(value.borrow().clone()),
-                Slot::Functions(functions) => {
-                    let named = functions.iter().find(|function| function.name.as_deref() == Some(name));
-                    if let Some(function) = named {
-                        return Some(Value::Function(Rc::new(Closure { function: function.clone(), env: at.clone() })));
-                    }
-                }
-                _ => {}
-            }
-            at = &known.up;
-        }
-        None
-    }
-
-    /// Only a name that can change gets here: the reader has checked.
-    pub fn set(&self, name: &str, value: Value) {
-        let mut at = self;
-        while let Some(known) = &at.0 {
-            if let Slot::Changing(slot) = &known.slot
-                && *known.name == *name
-            {
-                slot.replace(value);
-                return;
-            }
-            at = &known.up;
-        }
-    }
+    pub env: Env<Value>,
 }
 
 impl Value {
