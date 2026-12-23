@@ -20,9 +20,10 @@ const text = $('text')
 const lit = new Lit($('lit'))
 /** What the text says now. */
 let program
-const pencil = new Pencil($('strikes'), words => {
+const pencil = new Pencil($('page'), $('strikes'), words => {
   noise.click(false)
   seen.struck = true
+  root.toggleAttribute('data-read', true)
   change(words)
 })
 
@@ -99,6 +100,8 @@ function refuse() {
 /** `later` wouldn't run it with a fault in it, so then it isn't `later` that does. */
 function enter() {
   lit.clear()
+  pencil.still()
+  root.toggleAttribute('data-begun', true)
   visit = new Visit(program, house, event => lit.hear(event))
   root.toggleAttribute('data-running', true)
   root.toggleAttribute('data-not-later', program.faults.length > 0)
@@ -211,13 +214,13 @@ function goOut(seconds = 3) {
   $('away').hidden = false
 }
 
-/** Goes into one of the houses, a little before it's stopped. */
+/** Goes into one of the houses, in time to look around before it's stopped. */
 function goIn(at) {
   const run = others[at]
   mine = at
   house = new House()
   enter()
-  while (!visit.end && house.now < run.at - 1.6) visit.tick(1 / 60)
+  while (!visit.end && house.now < run.at - 2.2) visit.tick(1 / 60)
   house.answers()
   flick(true)
   stopAt = run.at
@@ -312,6 +315,7 @@ let trace = 0
 for (const kind of ['pointerdown', 'pointermove', 'keydown', 'input']) {
   document.addEventListener(kind, () => {
     calm = 0
+    pencil.still()
     if (kind !== 'pointermove') returning = false
   }, { capture: true })
 }
@@ -321,16 +325,11 @@ function live(dt) {
     house.tick(dt)
     return
   }
+  // A moment from the hill waits until you're there.
+  if (stopAt !== null && out > 0.05) return
   if (stopAt !== null && house.now >= stopAt && !visit.stopped) stop()
-  try {
-    visit.tick(dt)
-  } catch (error) {
-    // The interpreter's broken. The house isn't, and it stays as it was left.
-    console.error(error)
-    gone()
-    tell(`The interpreter broke: ${error.message}`)
-  }
-  if (!visit?.end) return
+  visit.tick(dt)
+  if (!visit.end) return
   const { end, stopped } = visit
   const old = visit.program !== program
   gone()
@@ -400,14 +399,15 @@ const leaves = () => [house, ...goingOut ? others.map(one => one.house) : []].so
 
 /** What happens when nothing does. */
 function rest(dt) {
-  const still = !visit && (out === 0 || goingOut && swept > others.at(-1).at / SPEED + 1.5)
+  const still = !visit && (out === 0 || out === 1 && swept > others.at(-1).at / SPEED + 1.5)
   calm = still ? calm + dt : 0
   if (calm === 0) trace = 1.2
-  if (returning && calm > (leaves() ? 4.5 : 1.2)) {
+  if (returning && calm > (leaves() ? 4.5 : 2)) {
     returning = false
     goingOut = true
+    return
   }
-  if (calm > trace && !returning && !seen.struck && seen.hills.size > 0 && program.faults.length === 0) {
+  if (calm > trace && !returning && house.power === 1 && !seen.struck && seen.hills.size > 0 && program.faults.length === 0) {
     pencil.trace()
     trace += 5
   }

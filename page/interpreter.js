@@ -10,8 +10,14 @@ export async function interpreter(bytes) {
       new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
     }
     const hear = length => JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.told(), length)))
-    put(text)
-    const { reads, faults } = hear(wasm.read())
+    let reads = false, faults
+    try {
+      put(text)
+      ;({ reads, faults } = hear(wasm.read()))
+    } catch (error) {
+      console.error(error)
+      faults = [{ message: 'This is more than I can read.', start: 0, end: 0 }]
+    }
     const start = () => {
       const run = wasm.start()
       return {

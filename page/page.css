@@ -3,14 +3,14 @@
 html {
   height: 100%;
   background: #050609;
-  color: #72819a;
+  color: #8896ae;
   -webkit-text-size-adjust: none;
   text-size-adjust: none;
   /* How much of the kitchen's light there is, from 0 to 1. */
   --light: 0;
   --lamp: #ffc36b;
   /* The program's 32 across, beside the switch, and 22 down: as big as fits. */
-  --stage: min(90vw, 56dvh);
+  --stage: min(90vw, 48dvh);
   --across: calc(100vw - 170px);
   --down: calc((100dvh - var(--stage) - 18px) / 22);
   --size: clamp(11px, min(var(--across) / 16.6, var(--down) / 1.14), 16px);
@@ -46,7 +46,7 @@ html:not([data-ready]) #kitchen { opacity: 0; }
 #stage button { position: absolute; top: max(4px, env(safe-area-inset-top)); width: 44px; height: 44px; color: #ffffff52; transition: color 0.3s; }
 #stage button:hover { color: #ffffffb0; }
 #stage svg { width: 22px; height: 22px; display: block; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-#mute { right: 4px; }
+#stage #mute { top: auto; bottom: 4px; right: 4px; }
 #mute[aria-pressed="true"] .waves { visibility: hidden; }
 #away { left: 4px; }
 #away .houses { fill: var(--lamp); stroke: none; }
@@ -65,7 +65,7 @@ html:not([data-ready]) #kitchen { opacity: 0; }
 
 /* The program. Until it's run once, you only see as much as has happened. */
 #program { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 0 14px 16px; }
-#page { position: relative; width: max-content; min-width: 100%; }
+#page { position: relative; width: max-content; min-width: 100%; touch-action: pan-y; }
 #lit, #text { font: inherit; font-variant-ligatures: none; tab-size: 2; white-space: pre; letter-spacing: 0; }
 #lit { pointer-events: none; }
 #text {
@@ -81,14 +81,15 @@ html:not([data-ready]) #kitchen { opacity: 0; }
   outline: none;
   resize: none;
   overflow: hidden;
+  touch-action: inherit;
 }
 #text::selection { background: #ffc36b40; }
 #lit span { opacity: 0; transition: color 0.5s, text-shadow 0.5s, opacity 0.8s; }
 #lit span[data-seen], [data-read] #lit span { opacity: 1; }
-html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
+html:not([data-begun]) #page, html:not([data-read]) #program a { visibility: hidden; }
 #lit span[data-lit="been"] { color: #c08a4c; }
 #lit span[data-lit="now"] { color: #ffe2b0; text-shadow: 0 0 12px #ff9b3c99; transition-duration: 0.06s; }
-#lit .aside { color: #5c6679; }
+#lit .aside { color: #68738a; }
 #lit span[data-wrong] { color: #ff8f73; text-decoration: underline wavy #ff5b3c 1px; text-underline-offset: 2px; transition: text-shadow 0.9s; }
 .refused #lit span[data-wrong] { animation: blamed 0.9s; }
 @keyframes blamed { from, 30% { color: #ffe1d8; text-shadow: 0 0 14px #ff5b3c; } }
@@ -98,37 +99,34 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
   top: calc(var(--line) * 1lh);
   width: calc(var(--length) * 1ch);
   height: 1lh;
-  touch-action: pan-y;
+  touch-action: inherit;
 }
-/* As big as a finger. */
-#strikes button::before { content: ""; position: absolute; inset: -0.55lh -1ch -0.55lh -1.2ch; }
 /* The line, in red pencil. */
-#strikes button::after {
-  content: "";
+#strikes b {
   position: absolute;
-  left: 0;
-  top: 0.5lh;
+  left: calc(var(--column) * 1ch);
+  top: calc((var(--row) + 0.5) * 1lh);
   height: 2px;
-  width: calc(var(--drawn, 0) * 100%);
+  width: calc(var(--drawn, 0) * var(--length) * 1ch);
   border-radius: 2px;
   background: #ff7a5c;
   transform: rotate(-0.4deg);
   transform-origin: 0;
 }
-#strikes button[aria-pressed="true"]::after { width: 100%; }
-#strikes .just[aria-pressed="true"]::after { animation: draw 0.24s ease-out; }
-#strikes .just[aria-pressed="false"]::after { animation: rub 0.2s ease-in; }
-@keyframes draw { from { width: calc(var(--from) * 100%); } }
-@keyframes rub { from { width: 100%; } }
+#strikes [aria-pressed="true"] { --drawn: 1; }
+#strikes .just[aria-pressed="true"] b { animation: draw 0.24s ease-out; }
+#strikes .just[aria-pressed="false"] b { animation: rub 0.2s ease-in; }
+@keyframes draw { from { width: calc(var(--from) * var(--length) * 1ch); } }
+@keyframes rub { from { width: calc(var(--length) * 1ch); } }
 /* Somebody else's finger, drawing along it. */
 #strikes i { position: absolute; left: 0; top: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; background: radial-gradient(#ffd9c8a0, #ff7a5c30 55%, #0000 70%); opacity: 0; }
-#strikes .traced::after { animation: trace 2.6s ease-in-out; }
+#strikes .traced b { animation: trace 2.6s ease-in-out; }
 #strikes .traced i { animation: finger 2.6s ease-in-out; }
-@keyframes trace { from { width: 0; } 55%, to { width: 100%; } 75% { opacity: 1; } to { opacity: 0; } }
+@keyframes trace { from { width: 0; } 55%, to { width: calc(var(--length) * 1ch); } 75% { opacity: 1; } to { opacity: 0; } }
 @keyframes finger { from { left: 0; opacity: 0; } 12% { opacity: 1; } 55%, to { left: 100%; } 55% { opacity: 1; } 68%, to { opacity: 0; } }
 @media (hover: hover) {
-  #strikes button[aria-pressed="false"]:hover::after { width: 100%; opacity: 0.5; }
-  #strikes button[aria-pressed="true"]:hover::after { opacity: 0.4; }
+  #strikes [aria-pressed="false"]:hover b { --drawn: 1; opacity: 0.5; }
+  #strikes [aria-pressed="true"]:hover b { opacity: 0.4; }
 }
 #program a { display: inline-block; margin-top: 18px; color: #64728a; text-decoration: none; }
 #program a:hover { color: var(--lamp); }
@@ -195,7 +193,6 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 [data-not-later] .make { text-decoration: line-through #ff5b3c 2px; }
 
 @media (max-height: 600px) {
-  html { --stage: min(90vw, 52dvh); }
   #side { gap: 10px; padding-bottom: 12px; }
 }
 @media (min-aspect-ratio: 1/1) {
@@ -221,7 +218,7 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
   #note { width: 100%; font-size: 13px; line-height: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #strikes .traced::after { width: 100%; animation: blink 2.6s; }
+  #strikes .traced b { --drawn: 1; animation: blink 2.6s; }
   #strikes .traced i, #hint { animation: none; }
   #hint { opacity: 0.4; }
   @keyframes blink { from, to { opacity: 0; } 30%, 60% { opacity: 1; } }

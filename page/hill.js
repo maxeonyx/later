@@ -830,7 +830,7 @@ void main() {
     float body = 1. - where.x * where.x, broken = .5 + .5 * noise(vec2(along * .7 - now * 3.2, 1.));
     float glint = pow(noise(vec2(along * 1.9 - now * 5.5, float(house))), 5.) * 2.6 + pow(noise(vec2(along * .55 - now * 2.1, 7.)), 3.) * .9;
     float head = exp(-end * end * .5) * .5;
-    light = vec3(.70, .84, 1.) * (.10 + .22 * broken * broken + glint * .55 + head) * body * run.y * smoothstep(0., .6, end) * smoothstep(0., 1.2, along);
+    light = vec3(.70, .84, 1.) * (.22 + .42 * broken * broken + glint * .85 + head) * body * run.y * smoothstep(0., .6, end) * smoothstep(0., 1.2, along);
   } else {
     light = (LAMP * lit.x + COLD * lit.y * .5 + GAS * lit.z * .3 + FLAME * lit.w * .35) * share;
   }

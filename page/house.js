@@ -13,12 +13,13 @@ const WORDS = {
   'fridge open': { act: house => { house.fridge.on = true } },
   'fridge close': { act: house => { house.fridge.on = false }, until: house => house.fridge.open === 0 },
   'matchbox strike': { act: (house, { id }) => { house.matches.set(id, { at: 0, lit: 0, for: 0, out: false, taken: false }) } },
-  'flame blow-out': { act: (house, { to }) => { house.matches.get(to.id).out = true } },
-  'ring light': { act: (house, { taking }) => { house.ring.on = true; house.matches.get(taking).taken = true } },
+  'flame blow-out': { act: (house, { to }) => { house.match(to.id).out = true } },
+  // Without a flame, it's only gas.
+  'ring light': { act: (house, { taking }) => { house.ring.on = true; house.match(taking).taken = true } },
   'ring off': { act: house => { house.ring.on = false }, until: house => house.ring.flame === 0 && ![...house.matches.values()].some(match => match.taken) },
-  'kettle fill': { until: house => house.water === 1 },
-  'soup warm': { until: house => house.soup === 1 },
-  'milk find': { until: house => house.milk === 1 },
+  'kettle fill': { act: house => { house.again.add('water') }, until: house => house.water === 1 },
+  'soup warm': { act: house => { house.again.add('soup') }, until: house => house.soup === 1 },
+  'milk find': { act: house => { house.again.add('milk') }, until: house => house.milk === 1 },
   sleep: { until: (house, { args }, since) => house.now - since >= Number(args[0]) / 1000 },
   print: { act: (house, { args }) => { house.printed.push(args.join('')) } },
 }
@@ -35,6 +36,8 @@ export class House {
   water = 0
   soup = 0
   milk = 0
+  /** Which of those have to be emptied out first, because somebody wants them done afresh. */
+  again = new Set()
   printed = []
   /** What a hand has hold of. It can't shut while it's held. */
   held = new Set()
@@ -69,6 +72,11 @@ export class House {
     return this.#answers.splice(0)
   }
 
+  /** It might have burnt out. */
+  match(id) {
+    return this.matches.get(id) ?? {}
+  }
+
   /** A hand turns something the other way. It takes a match to light the ring. */
   turn(name) {
     if (name === 'fuse') this.power = 1 - this.power
@@ -87,6 +95,10 @@ export class House {
     if (!ring.on) ring.caught = false
 
     const dark = light.glow === 0
+    for (const name of this.again) {
+      this[name] = toward(this[name], 0, dt / 0.25)
+      if (this[name] === 0) this.again.delete(name)
+    }
     this.water = within(this.water + dt * (tap.open / 8 - (dark && tap.open === 0 ? 1 / 3 : 0)))
     this.soup = within(this.soup + dt * (ring.flame / 11 - (dark && ring.flame === 0 ? 1 / 4 : 0)))
     this.milk = within(this.milk + dt * (fridge.open === 1 ? 1 / 4 : fridge.open === 0 && dark ? -1 : 0))

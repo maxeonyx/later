@@ -1,45 +1,50 @@
 import { tokens } from './text.js'
 
-// The `#` goes in the space before the line where there's any, so that striking a line out doesn't move it.
-const STRUCK = /^( *)# ?/
-const strike = (line, column) => column < 2 ? '# ' + line : line.slice(0, column - 2) + '# ' + line.slice(column)
-const back = line => line.replace(STRUCK, (mark, before) => before ? before + '  ' : '')
+// `# ` goes in the space before the line where there's any, so that striking a line out doesn't move it, and `#` where there isn't.
+const STRUCK = /^ *#/
+const strike = (line, column) => column < 2 ? '#' + line : (line.slice(0, column - 2).padEnd(column - 2) + '# ' + line.slice(column)).trimEnd()
+/** `first` is the first line that was struck out along with this one, which says how they were. */
+const back = (line, first) => /^#[^ ]/.test(first) ? line.slice(1) : line.replace(/^( *)# ?/, '$1  ').replace(/^ +$/, '')
 
 /**
- * Every line that could be struck out, or put back: where it is, and what the program is without it, or with it.
- * They're the promises to tidy up: `defer`, and `with`.
+ * Everything that can be struck out, or put back: the lines it's on, what the program is without it, or with it,
+ * and whether it's a promise to tidy up (`defer`, or `with`).
  */
 export function strikes(text) {
   const lines = text.split('\n')
-  const rewrite = (from, to, change) => lines.map((line, at) => at >= from && at <= to ? change(line) : line).join('\n')
   const found = []
-  for (const [at, line] of lines.entries()) {
-    const bare = back(line)
-    if (!/^ *(defer|with)\b/.test(bare)) continue
-    const column = bare.search(/\S/)
-    const last = ends(lines, at)
-    if (last === null) continue
-    if (bare !== line) {
-      found.push({ at, column, length: line.trimEnd().length - column, struck: true, text: rewrite(at, last, back) })
-    } else {
-      found.push({ at, column, length: line.trimEnd().length - column, struck: false, text: rewrite(at, last, line => strike(line, column)) })
-    }
+  for (let at = 0; at < lines.length; at++) {
+    const struck = STRUCK.test(lines[at])
+    const bare = struck ? back(lines[at], lines[at]) : lines[at]
+    const column = bare.search(/[^\s})\]]/)
+    const last = ends(lines, at, struck)
+    if (column < 0 || /^\s*[})\]]/.test(bare) || last === null) continue
+    const change = line => struck ? back(line, lines[at]) : strike(line, column)
+    found.push({
+      at, last, struck,
+      promise: /^ *(defer|with)\b/.test(bare),
+      marks: lines.slice(at, last + 1).map(line => {
+        const from = line.search(struck ? /[^\s#]/ : /\S/)
+        return from < 0 ? { from: 0, length: 0 } : { from, length: line.trimEnd().length - from }
+      }),
+      text: lines.map((line, i) => i >= at && i <= last ? change(line) : line).join('\n'),
+    })
+    if (struck) at = last
   }
   return found
 }
 
-/** The line where what starts on line `at` closes its last brace. `null` if it never does. */
-function ends(lines, at) {
-  const struck = STRUCK.test(lines[at])
-  let deep = 0, opened = false
+/** The line where what starts on line `at` has closed all it opened. `null` if it never does. */
+function ends(lines, at, struck) {
+  let deep = 0
   for (let i = at; i < lines.length; i++) {
     if (struck && !STRUCK.test(lines[i])) return null
-    for (const { text, kind } of tokens(struck ? back(lines[i]) : lines[i])) {
+    for (const { text, kind } of tokens(struck ? back(lines[i], lines[at]) : lines[i])) {
       if (kind !== 'mark') continue
-      if (text === '{') { deep++; opened = true }
-      if (text === '}') deep--
+      if ('{(['.includes(text)) deep++
+      if ('})]'.includes(text)) deep--
     }
-    if (opened && deep <= 0) return i
+    if (deep <= 0) return i
   }
   return null
 }
