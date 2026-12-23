@@ -5,7 +5,7 @@ import { layout } from './kitchen/layout.js'
 export const names = ['moon', 'lamp', 'ring', 'fridge', 'match', 'door_moon', 'door_lamp', 'door_fridge', 'small_moon', 'small_lamp', 'small_fridge', 'small_ring']
 
 const LIGHTS = ['moon', 'lamp', 'fridge', 'ring', 'match']
-const STRENGTH = { moon: 0.022, lamp: 1, fridge: 0.62, ring: 0.85, match: 0.35 }
+const STRENGTH = { moon: 0.022, lamp: 1, fridge: 0.62, ring: 0.6, match: 0.35 }
 const SMALL = ['lever', 'water', 'fuse', 'knob']
 
 const { parts, marks, frames, cells, scales, lit, brightness, spills } = layout
@@ -18,8 +18,8 @@ const vertex = `#version 300 es
 in vec2 corner; out vec2 uv; uniform vec4 crop;
 void main() { uv = crop.xy + crop.zw * vec2(corner.x, 1. - corner.y); gl_Position = vec4(corner * 2. - 1., 0, 1); }`
 
-const point = ([x, y]) => `vec2(${x.toFixed(5)}, ${y.toFixed(5)})`
-const number = x => x.toFixed(5)
+const point = ([x, y]) => `vec2(${number(x)}, ${number(y)})`
+const number = x => x.toExponential(5)
 const four = v => `vec4(${v.map(number).join(', ')})`
 
 const fragment = `#version 300 es
@@ -29,6 +29,7 @@ uniform sampler2D ${names.join(', ')};
 uniform float moonlight, lamplight, fridgelight, ringlight, matchlight, matchAt;
 uniform vec3 spill;                 // which two spills of the fridge, and how far between
 uniform vec3 door;                  // which two frames, and how far between
+uniform float ajar;
 uniform vec3 small[4];
 uniform float flow, level, flame, steam, now, exposure, pixel;
 uniform vec3 byTap, byHob;
@@ -49,8 +50,9 @@ float noise(vec2 p) {
 }
 float clouds(vec2 p) { return .5 * noise(p) + .25 * noise(p * 2.03 + 7.) + .125 * noise(p * 4.1 + 3.) + .0625 * noise(p * 8.2); }
 
-// Kept as (x / (x + s)) ^ (1 / 2.4), which spends its bits on the dark and never runs out at the top.
-vec3 open(vec4 kept, float s) { vec3 t = min(pow(kept.rgb, vec3(2.4)), vec3(.985)); return s * t / (1. - t); }
+// Kept as a logarithm (pack.py), and shaken by less than a step of it, so that no step shows.
+float grain;
+vec3 open(vec4 kept, vec2 scale) { return scale.x * (exp(max(kept.rgb + grain, 0.) * scale.y) - 1.); }
 
 float inside(vec4 box) {
   vec2 near = min(uv - box.xy, box.zw - uv) * vec2(1., 1. / ASPECT);
@@ -68,32 +70,31 @@ vec2 smallAt(vec2 at, int part, float frame) {
 }
 
 vec3 room(vec2 at) {
-  vec3 byMoon = open(texture(moon, at), ${number(scales.moon)});
-  vec3 byLamp = open(texture(lamp, at), ${number(scales.lamp)});
-  vec3 byRing = open(texture(ring, at), ${number(scales.ring)});
-  vec3 byMatch = mix(open(texture(match, at * vec2(.5, 1.)), ${number(scales.match)}), open(texture(match, at * vec2(.5, 1.) + vec2(.5, 0)), ${number(scales.match)}), matchAt);
+  vec3 byMoon = open(texture(moon, at), ${point(scales.moon)});
+  vec3 byLamp = open(texture(lamp, at), ${point(scales.lamp)});
+  vec3 byRing = open(texture(ring, at), ${point(scales.ring)});
+  vec3 byMatch = mix(open(texture(match, at * vec2(.5, 1.)), ${point(scales.match)}), open(texture(match, at * vec2(.5, 1.) + vec2(.5, 0)), ${point(scales.match)}), matchAt);
   vec2 quarter = clamp(at, .002, .998) * .5;
   vec3 byFridge = mix(
-    open(texture(fridge, quarter + .5 * vec2(mod(spill.x, 2.), floor(spill.x / 2.))), ${number(scales.fridge)}),
-    open(texture(fridge, quarter + .5 * vec2(mod(spill.y, 2.), floor(spill.y / 2.))), ${number(scales.fridge)}), spill.z);
+    open(texture(fridge, quarter + .5 * vec2(mod(spill.x, 2.), floor(spill.x / 2.))), ${point(scales.fridge)}),
+    open(texture(fridge, quarter + .5 * vec2(mod(spill.y, 2.), floor(spill.y / 2.))), ${point(scales.fridge)}), spill.z);
 
   float hung = inside(doorBox);
   if (hung > 0.) {
     vec2 a = doorAt(at, door.x), b = doorAt(at, door.y);
-    byMoon = mix(byMoon, mix(open(texture(door_moon, a), ${number(scales.door_moon)}), open(texture(door_moon, b), ${number(scales.door_moon)}), door.z), hung);
-    byLamp = mix(byLamp, mix(open(texture(door_lamp, a), ${number(scales.door_lamp)}), open(texture(door_lamp, b), ${number(scales.door_lamp)}), door.z), hung);
-    byFridge = mix(byFridge, mix(open(texture(door_fridge, a), ${number(scales.door_fridge)}), open(texture(door_fridge, b), ${number(scales.door_fridge)}), door.z), hung);
-    float shut = 1. - hung * min(1., door.x + door.z);
-    byRing *= shut; byMatch *= shut;
+    byMoon = mix(byMoon, mix(open(texture(door_moon, a), ${point(scales.door_moon)}), open(texture(door_moon, b), ${point(scales.door_moon)}), door.z), hung);
+    byLamp = mix(byLamp, mix(open(texture(door_lamp, a), ${point(scales.door_lamp)}), open(texture(door_lamp, b), ${point(scales.door_lamp)}), door.z), hung);
+    byFridge = mix(byFridge, mix(open(texture(door_fridge, a), ${point(scales.door_fridge)}), open(texture(door_fridge, b), ${point(scales.door_fridge)}), door.z), hung);
+    byRing = mix(byRing, open(texture(door_moon, doorAt(at, ${number(frames.door)})), ${point(scales.door_moon)}), hung * ajar);
   }
   for (int i = 0; i < 4; i++) {
     float here = inside(smallBox[i]);
     if (here > 0.) {
       vec2 a = smallAt(at, i, small[i].x), b = smallAt(at, i, small[i].y);
-      byMoon = mix(byMoon, mix(open(texture(small_moon, a), ${number(scales.small_moon)}), open(texture(small_moon, b), ${number(scales.small_moon)}), small[i].z), here);
-      byLamp = mix(byLamp, mix(open(texture(small_lamp, a), ${number(scales.small_lamp)}), open(texture(small_lamp, b), ${number(scales.small_lamp)}), small[i].z), here);
-      byFridge = mix(byFridge, mix(open(texture(small_fridge, a), ${number(scales.small_fridge)}), open(texture(small_fridge, b), ${number(scales.small_fridge)}), small[i].z), here);
-      byRing = mix(byRing, mix(open(texture(small_ring, a), ${number(scales.small_ring)}), open(texture(small_ring, b), ${number(scales.small_ring)}), small[i].z), here);
+      byMoon = mix(byMoon, mix(open(texture(small_moon, a), ${point(scales.small_moon)}), open(texture(small_moon, b), ${point(scales.small_moon)}), small[i].z), here);
+      byLamp = mix(byLamp, mix(open(texture(small_lamp, a), ${point(scales.small_lamp)}), open(texture(small_lamp, b), ${point(scales.small_lamp)}), small[i].z), here);
+      byFridge = mix(byFridge, mix(open(texture(small_fridge, a), ${point(scales.small_fridge)}), open(texture(small_fridge, b), ${point(scales.small_fridge)}), small[i].z), here);
+      byRing = mix(byRing, mix(open(texture(small_ring, a), ${point(scales.small_ring)}), open(texture(small_ring, b), ${point(scales.small_ring)}), small[i].z), here);
     }
   }
   return byMoon * moonlight + byLamp * lamplight + byFridge * fridgelight + byRing * ringlight + byMatch * matchlight;
@@ -129,19 +130,17 @@ vec3 crown() {
   vec2 from = (uv - burner) / vec2(across, 1.);
   if (flame <= 0. || abs(from.x) > 1.7 || from.y > down * 1.8 || from.y < -down - tall * 1.6) return vec3(0);
   vec3 light = vec3(0);
-  for (int i = 0; i < 22; i++) {
-    float turn = float(i) / 22., a = turn * 6.28318;
-    float caught = smoothstep(turn * .8, turn * .8 + .2, flame);
-    vec2 root = vec2(cos(a), sin(a) * down);
-    float alive = .78 + .4 * noise(vec2(float(i) * 3.7, now * 8.));
-    float high = tall * alive * caught * mix(.8, 1.05, .5 + .5 * sin(a));
-    float t = (root.y - (uv.y - burner.y)) / max(high, 1e-5);
-    if (t < -.12 || t > 1.1) continue;
-    float lean = cos(a) * .16 * t * t + (noise(vec2(float(i), now * 5.)) - .5) * .05 * t;
-    float x = (from.x - root.x - lean) / (.105 * (1. - .72 * clamp(t, 0., 1.)) * (.8 + .2 * alive));
-    float edge = exp(-x * x * 1.5) * smoothstep(-.12, .06, t) * smoothstep(1.1, .35, t);
-    float core = exp(-x * x * 7.) * smoothstep(-.05, .1, t) * smoothstep(.62, .1, t);
-    light += caught * (vec3(.05, .20, 1.) * edge * 1.25 + vec3(.30, .72, 1.) * core * 1.3 + vec3(1., .38, .08) * edge * smoothstep(.62, 1., t) * .20);
+  for (int i = 0; i < 14; i++) {
+    float turn = (float(i) + .5) / 14., a = turn * 6.28318;
+    float caught = smoothstep(turn * .8, turn * .8 + .2, flame);   // it lights round the ring
+    if (caught <= 0.) continue;
+    float alive = noise(vec2(float(i) * 3.7, now * 7.)), high = tall * caught * (.62 + .34 * alive);
+    float t = (sin(a) * down + burner.y - uv.y) / high;
+    if (t <= 0. || t >= 1.) continue;
+    float x = abs(from.x - cos(a) * (1. + .20 * t) - (noise(vec2(float(i), now * 4.)) - .5) * .10 * t);
+    float tongue = .21 * pow(t, .4) * pow(1. - t, .7) * 1.6, heart = .13 * pow(t, .3) * max(0., 1. - t * 1.9);
+    float far = .7 + .3 * sin(a);
+    light += far * caught * (vec3(.04, .15, 1.) * smoothstep(1., .1, x / tongue) * .8 + vec3(.22, .62, 1.) * smoothstep(1., .5, x / max(heart, 1e-4)) + vec3(.55, .18, .5) * smoothstep(1., 0., x / tongue) * smoothstep(.5, .95, t) * .35);
   }
   return light;
 }
@@ -155,7 +154,7 @@ void breath(inout vec3 light) {
   float wisps = clouds(vec2(side * 1.7 + 3., up * 3.6 - now * .55));
   wisps = smoothstep(.40, .78, wisps + .16 * noise(vec2(side * 3., up * 7. - now * .9)));
   float shape = smoothstep(-.05, .12, up) * smoothstep(1., .25, up) * exp(-side * side * mix(3.2, 1.3, up));
-  light = mix(light, byHob * 1.5, clamp(wisps * shape * steam * .55, 0., 1.));
+  light = mix(light, byHob * mix(1.1, .35, up), clamp(wisps * shape * steam * .32, 0., 1.));
 }
 
 vec3 struck() {
@@ -175,26 +174,26 @@ float splinter() {
   return stick.w * smoothstep(.0021, .0013, length(p - along * t * .042));
 }
 
+vec3 film(vec3 x) { return min(x * (1. + x / 80.) / (1. + x), 1.); }
+
 const vec2 globe = ${point(marks.lamp)};
 void main() {
+  grain = (hash(gl_FragCoord.xy + fract(now) * 61.) - .5) / 200.;
   vec3 light = room(uv);
   if (flow > .02) water(light);
   breath(light);
   light = mix(light, vec3(.55, .36, .16) * (byHob + stick.z * .25), splinter());
-  light += crown() * 1.5 + struck();
 
-  // What's bright spreads a little in the eye.
+  // What's bright spreads a little in the eye. A flame is looked at, so the eye half gets used to it.
   vec2 toLamp = (uv - globe) * vec2(1., 1. / ASPECT), toRing = (uv - burner) * vec2(1., 1. / ASPECT);
-  light += lamplight * vec3(1., .60, .27) * (.0022 / (dot(toLamp, toLamp) + .008));
-  light += ringlight * vec3(.06, .20, 1.) * (.0006 / (dot(toRing, toRing) + .006));
+  light += lamplight * vec3(1., .60, .27) * (.0008 / (dot(toLamp, toLamp) + .008));
+  vec3 flames = crown() * .8 + struck() * .5 + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
 
-  light *= exposure;
+  light = light * exposure + flames * pow(exposure, .3);
   vec2 rim = (uv - .5) * vec2(1., .92);
   light *= 1. - .62 * smoothstep(.16, .62, dot(rim, rim) * 1.5);
-  float strongest = max(max(light.r, light.g), light.b), kept = 1. - exp(-strongest);
-  vec3 own = light * (kept / max(strongest, 1e-5)), each = 1. - exp(-light);
-  vec3 seen = mix(own, each, .55);
-  seen = mix(seen, vec3(dot(seen, vec3(.3, .5, .2))), .0);
+  float strongest = max(max(light.r, light.g), light.b);
+  vec3 seen = mix(light * (film(vec3(strongest)).x / max(strongest, 1e-5)), film(light), .35);
   seen = pow(clamp(seen, 0., 1.), vec3(1. / 2.2));
   seen = mix(seen, seen * seen * (3. - 2. * seen), .22);
   seen += (hash(gl_FragCoord.xy + fract(now) * 61.) + hash(gl_FragCoord.yx + 17.3 + fract(now) * 37.) - 1.) / 210.;
@@ -289,7 +288,7 @@ export async function picture(canvas, images) {
 
     // The eye sees by how bright the room is, quick to shut against light and slow to open in the dark.
     const bright = LIGHTS.reduce((sum, light) => sum + strength[light] * brightness[light], 0)
-    const wanted = Math.log(0.52 / Math.pow(bright + 0.0004, 0.74))
+    const wanted = Math.log(0.24 / Math.pow(bright + 0.00025, 0.924))
     const passed = last === undefined ? Infinity : clamp(now - last, 0, 1)
     last = now
     eye = passed === Infinity ? wanted : wanted + (eye - wanted) * Math.exp(-passed / (wanted > eye ? 1.5 : 0.22))
@@ -308,6 +307,7 @@ export async function picture(canvas, images) {
     gl.uniform1f(at.matchlight, strength.match)
     gl.uniform1f(at.matchAt, state.match?.at ?? 0)
     gl.uniform3fv(at.spill, spill)
+    gl.uniform1f(at.ajar, clamp(state.fridge * 1.6))
     gl.uniform3fv(at.door, between(state.fridge, frames.door, true))
     gl.uniform3fv(at.small, [
       ...between(state.tap, frames.lever, true),

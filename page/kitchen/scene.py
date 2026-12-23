@@ -9,15 +9,24 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-SINK = (-0.22, 0.66)
-WINDOW = (-0.30, 0.82, 1.24, 2.08)
-KETTLE = Vector((0.24, -0.42, 0.80))
-SPOUT = Vector((0.24, -0.42, 1.335))
-RING = Vector((1.27, -0.37, 0.94))
-MATCHBOX = Vector((0.84, -0.47, 0.92))
-LAMP = Vector((0.26, -0.85, 2.36))
-FRIDGE = dict(left=-1.50, right=-0.74, front=-0.70, bottom=0.07, top=1.80)
-LIGHTS = ("moon", "lamp", "fridge", "ring", "match", "match_ring")
+BENCH = -0.73
+SINK = (-0.38, 0.44)
+WINDOW = (-0.42, 0.54, 1.30, 2.00)
+TAP = Vector((-0.20, -0.095, 0.92))
+PIVOT = Vector((0, -0.052, 0.100))
+KETTLE = Vector((0.09, -0.42, 0.868))
+KETTLE_SIZE = 1.14
+WATER = (0.014, 0.250)
+SPOUT = Vector((0.09, -0.42, 1.405))
+RING = Vector((0.97, -0.37, 0.94))
+PAN = 0.112
+KNOB = Vector((RING.x, -0.628, 0.762))
+MATCHBOX = Vector((0.545, -0.45, 0.92))
+FUSE = (1.12, 1.90)
+FRIDGE = dict(left=-1.41, right=-0.79, front=-0.68, bottom=0.07, top=1.68)
+FRIDGE_COLOR = (0.56, 0.82, 1.0)
+LAMP = Vector((0.06, -0.95, 2.27))
+LAMP_COLOR = (1.0, 0.69, 0.40)
 
 made = {}
 
@@ -108,6 +117,34 @@ def glass(name, tint=(1, 1, 1), ior=1.45):
     links.new(either.outputs[0], mix.inputs[0])
     links.new(body.outputs[0], mix.inputs[1])
     links.new(clear.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], out.inputs["Surface"])
+    return mat
+
+
+def thin_glass(name, clear, edge):
+    """A skin of glass: clear where you look straight through it, and coloured at the edges, where it's read."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    facing, bend = nodes.new("ShaderNodeLayerWeight"), nodes.new("ShaderNodeMath")
+    facing.inputs["Blend"].default_value = 0.5
+    bend.operation = "POWER"
+    bend.inputs[1].default_value = 1.7
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = (*clear, 1)
+    ramp.color_ramp.elements[1].color = (*edge, 1)
+    through, shine, mix = nodes.new("ShaderNodeBsdfTransparent"), nodes.new("ShaderNodeBsdfGlossy"), nodes.new("ShaderNodeMixShader")
+    shine.inputs["Roughness"].default_value = 0.04
+    fresnel = nodes.new("ShaderNodeFresnel")
+    fresnel.inputs["IOR"].default_value = 1.5
+    links.new(facing.outputs["Facing"], bend.inputs[0])
+    links.new(bend.outputs[0], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], through.inputs["Color"])
+    links.new(fresnel.outputs[0], mix.inputs[0])
+    links.new(through.outputs[0], mix.inputs[1])
+    links.new(shine.outputs[0], mix.inputs[2])
     links.new(mix.outputs[0], out.inputs["Surface"])
     return mat
 
@@ -272,7 +309,9 @@ def build():
     tap(m)
     kettle(m)
     hob(m)
+    before = set(made)
     fridge(m)
+    made["in_fridge"] = set(made) - before
     fuse_box(m)
     small_things(m)
     lights(m)
@@ -282,7 +321,7 @@ def build():
 
 def materials():
     return dict(
-        plaster=material("plaster", (0.70, 0.56, 0.41), 0.85, bump=(9, 0.18)),
+        plaster=material("plaster", (0.42, 0.52, 0.47), 0.85, bump=(9, 0.18)),
         tile=material("tile", (0.74, 0.71, 0.62), 0.13, coat=0.6, bump=(26, 0.10), vary=0.16),
         grout=material("grout", (0.34, 0.31, 0.26), 0.9),
         floor=material("floor", (0.30, 0.115, 0.055), 0.30, coat=0.25, bump=(14, 0.16), vary=0.28),
@@ -297,7 +336,7 @@ def materials():
         steel=material("steel", (0.62, 0.62, 0.63), 0.26, metal=1.0),
         iron=material("iron", (0.016, 0.016, 0.018), 0.42, coat=0.2, bump=(70, 0.08)),
         enamel=material("enamel", (0.045, 0.047, 0.052), 0.14, coat=0.8),
-        butter=material("butter", (0.86, 0.56, 0.16), 0.20, coat=0.9),
+        butter=material("butter", (0.82, 0.65, 0.33), 0.20, coat=0.9),
         inside=material("inside", (0.80, 0.83, 0.84), 0.38),
         red=material("red", (0.60, 0.040, 0.020), 0.16, coat=0.9),
         soup=material("soup", (0.80, 0.23, 0.025), 0.20, bump=(18, 0.25)),
@@ -312,9 +351,9 @@ def materials():
         egg=material("egg", (0.72, 0.47, 0.30), 0.55),
         tomato=material("tomato", (0.70, 0.045, 0.02), 0.2, coat=0.6),
         cheese=material("cheese", (0.86, 0.55, 0.12), 0.5),
-        glass=glass("glass", (0.97, 0.99, 0.985)),
+        glass=thin_glass("glass", (0.95, 0.985, 0.98), (0.16, 0.34, 0.33)),
         shelf=glass("shelf", (0.86, 0.96, 0.94)),
-        water=glass("water", (0.72, 0.90, 0.94), 1.33),
+        water=thin_glass("water", (0.50, 0.80, 0.88), (0.10, 0.36, 0.46)),
         hill=material("hill", (0.02, 0.03, 0.035), 1.0),
         cord=material("cord", (0.05, 0.03, 0.02), 0.7),
     )
@@ -325,7 +364,7 @@ def room(m):
     for name, low, high in (
         ("wall_left", (-3.2, 0, 0), (x0, 0.16, 3.0)),
         ("wall_right", (x1, 0, 0), (3.2, 0.16, 3.0)),
-        ("wall_below", (x0, 0, 0), (x1, 0.16, z0)),
+        ("wall_below", (x0, 0, 0), (x1, 0.16, z0 - 0.02)),
         ("wall_above", (x0, 0, z1), (x1, 0.16, 3.0)),
     ):
         box(name, low, high, m["plaster"], round=0)
@@ -336,13 +375,13 @@ def room(m):
     tiles("floor", (-3.0, -3.6), (3.0, 0), 0.24, m["floor"], "floor", thick=0.02, gap=0.006, tilt=0.35)
 
     pitch = 0.105
-    box("splash_grout_left", (-0.66, -0.006, 0.9), (x0 - 0.05, 0.0, 0.92 + 7 * pitch), m["grout"], round=0)
+    box("splash_grout_left", (BENCH, -0.006, 0.9), (x0 - 0.05, 0.0, 0.92 + 7 * pitch), m["grout"], round=0)
     box("splash_grout_right", (x1 + 0.05, -0.006, 0.9), (3.0, 0.0, 0.92 + 7 * pitch), m["grout"], round=0)
     box("splash_grout_below", (x0 - 0.05, -0.006, 0.9), (x1 + 0.05, 0.0, z0 - 0.02), m["grout"], round=0)
     clear = lambda a, b: not (x0 - 0.10 < a < x1 + 0.10 and b > z0 - 0.06)
-    wall = tiles("splash", (-0.66, 0.92), (-0.66 + 34 * pitch, 0.92 + 7 * pitch), pitch, m["tile"], "wall", keep=clear)
+    wall = tiles("splash", (BENCH, 0.92), (BENCH + 30 * pitch, 0.92 + 7 * pitch), pitch, m["tile"], "wall", keep=clear)
     wall.location.y = -0.010
-    box("rail", (-0.66, -0.030, 0.92 + 7 * pitch), (x0 - 0.05, 0, 0.945 + 7 * pitch), m["oak"], round=0.006)
+    box("rail", (BENCH, -0.030, 0.92 + 7 * pitch), (x0 - 0.05, 0, 0.945 + 7 * pitch), m["oak"], round=0.006)
     box("rail_right", (x1 + 0.05, -0.030, 0.92 + 7 * pitch), (3.0, 0, 0.945 + 7 * pitch), m["oak"], round=0.006)
 
 
@@ -373,45 +412,53 @@ def window(m):
     out, glow = nodes.new("ShaderNodeOutputMaterial"), nodes.new("ShaderNodeEmission")
     coords, split = nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeSeparateXYZ")
     ramp = nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = (0.115, 0.200, 0.300, 1)
-    ramp.color_ramp.elements[1].color = (0.010, 0.022, 0.060, 1)
-    ramp.color_ramp.elements[0].position = 0.28
-    ramp.color_ramp.elements[1].position = 0.80
+    ramp.color_ramp.elements[0].color = (0.150, 0.270, 0.400, 1)
+    ramp.color_ramp.elements[1].color = (0.020, 0.048, 0.125, 1)
+    ramp.color_ramp.elements[0].position = 0.25
+    ramp.color_ramp.elements[1].position = 0.62
     links.new(coords.outputs["Generated"], split.inputs[0])
     links.new(split.outputs["Z"], ramp.inputs["Fac"])
     links.new(ramp.outputs["Color"], glow.inputs["Color"])
     links.new(glow.outputs[0], out.inputs["Surface"])
     glow.name = "glow"
-    box("sky", (-14, 30, -4), (14, 30.1, 10), sky, round=0)
+    box("sky", (-14, 30, -4.5), (14, 30.1, 3.5), sky, round=0)
 
     bm = bmesh.new()
     steps = 160
     top = []
+
+    def height(x):
+        return -1.42 + 0.78 * math.exp(-((x - 1.5) / 1.5) ** 2) + 0.38 * math.exp(-((x + 1.7) / 1.1) ** 2) + 0.035 * math.sin(4.1 * x) + 0.02 * math.sin(11 * x + 1)
+
     for i in range(steps + 1):
         x = -10 + 20 * i / steps
-        z = 0.35 + 0.95 * math.exp(-((x - 1.9) / 2.1) ** 2) + 0.42 * math.exp(-((x + 2.6) / 1.6) ** 2) + 0.035 * math.sin(4.1 * x) + 0.02 * math.sin(11 * x + 1)
-        top.append((bm.verts.new((x, 18, z)), bm.verts.new((x, 18, -4))))
+        top.append((bm.verts.new((x, 18, height(x))), bm.verts.new((x, 18, -4))))
     for (a, b), (c, d) in zip(top, top[1:]):
         bm.faces.new((a, b, d, c))
+    # Somebody lives over there.
+    for x, wide, high in ((-1.02, 0.20, 0.15), (0.62, 0.17, 0.14), (1.06, 0.24, 0.17)):
+        foot = min(height(x - wide / 2), height(x + wide / 2)) - 0.02
+        bm.faces.new([bm.verts.new((x + a * wide, 17.9, foot + b * high)) for a, b in ((-0.5, 0), (0.5, 0), (0.5, 1), (0.62, 1), (0.06, 1.75), (-0.06, 1.75), (-0.62, 1), (-0.5, 1))])
+        bm.faces.new([bm.verts.new((x + a * wide, 17.9, foot + b * high)) for a, b in ((0.22, 1.2), (0.36, 1.2), (0.36, 2.0), (0.22, 2.0))])
     from_bmesh("hill", bm, m["hill"], smooth=False)
 
 
 def bench(m):
     s0, s1 = SINK
     oak, paint, brass = m["oak"], m["paint"], m["brass"]
-    box("top_left", (-0.66, -0.67, 0.865), (s0, 0, 0.92), oak, round=0.010)
+    box("top_left", (BENCH, -0.67, 0.865), (s0, 0, 0.92), oak, round=0.010)
     box("top_right", (s1, -0.67, 0.865), (3.0, 0, 0.92), oak, round=0.010)
     box("top_back", (s0 - 0.01, -0.15, 0.865), (s1 + 0.01, 0, 0.92), oak, round=0.004)
 
     sink = box("sink", (s0 + 0.004, -0.71, 0.63), (s1 - 0.004, -0.145, 0.932), m["china"], round=0.030, segments=6)
-    bowl = box("sink_bowl", (s0 + 0.045, -0.665, 0.79), (s1 - 0.045, -0.185, 1.2), m["china"], round=0.045, segments=6)
+    bowl = box("sink_bowl", (s0 + 0.045, -0.665, 0.866), (s1 - 0.045, -0.185, 1.2), m["china"], round=0.030, segments=6)
     carve(sink, bowl)
-    cylinder("drain", 0.03, 0.004, (0.50, -0.42, 0.789), m["steel"])
+    cylinder("drain", 0.03, 0.004, (s1 - 0.12, -0.42, 0.865), m["steel"])
 
-    box("carcass_left", (-0.66, -0.60, 0.10), (s0, -0.01, 0.865), m["dark"], round=0)
+    box("carcass_left", (BENCH, -0.60, 0.10), (s0, -0.01, 0.865), m["dark"], round=0)
     box("carcass_sink", (s0, -0.60, 0.10), (s1, -0.01, 0.63), m["dark"], round=0)
     box("carcass_right", (s1, -0.60, 0.10), (3.0, -0.01, 0.865), m["dark"], round=0)
-    box("kick", (-0.66, -0.54, 0.0), (3.0, -0.05, 0.10), m["dark"], round=0)
+    box("kick", (BENCH, -0.54, 0.0), (3.0, -0.05, 0.10), m["dark"], round=0)
 
     gap = 0.006
     middle = (s0 + s1) / 2
@@ -427,40 +474,41 @@ def bench(m):
             knob_ball = ball(name + "_knob", 0.021, (knob[0], -0.664, knob[1]), brass)
             knob_ball.scale.y = 0.75
 
-    front("door_a", -0.66, s0, 0.11, 0.70, (s0 - 0.055, 0.60))
-    front("drawer_a", -0.66, s0, 0.70, 0.86, ((s0 - 0.66) / 2, 0.78))
+    front("door_a", BENCH, s0, 0.11, 0.70, (s0 - 0.055, 0.60))
+    front("drawer_a", BENCH, s0, 0.70, 0.86, ((s0 + BENCH) / 2, 0.78))
     front("door_b", s0, middle, 0.11, 0.625, (middle - 0.05, 0.54))
     front("door_c", middle, s1, 0.11, 0.625, (middle + 0.05, 0.54))
-    front("door_d", s1, 1.27, 0.11, 0.68, (1.27 - 0.055, 0.58))
-    front("door_e", 1.27, 1.88, 0.11, 0.68, (1.27 + 0.055, 0.58))
-    front("fascia", s1, 1.88, 0.68, 0.86)
-    front("door_f", 1.88, 2.5, 0.11, 0.86)
+    end = 2 * RING.x - s1
+    front("door_d", s1, RING.x, 0.11, 0.665, (RING.x - 0.055, 0.57))
+    front("door_e", RING.x, end, 0.11, 0.665, (RING.x + 0.055, 0.57))
+    front("fascia", s1, end, 0.665, 0.86)
+    front("door_f", end, 2.5, 0.11, 0.86)
 
 
 def tap(m):
     brass = m["brass"]
-    base = Vector((-0.045, -0.085, 0.92))
+    base = TAP
     out = Vector((SPOUT.x - base.x, SPOUT.y - base.y, 0))
     reach = out.length
     out.normalize()
-    cylinder("tap_foot", 0.052, 0.022, base, brass)
-    cylinder("tap_body", 0.037, 0.13, base + Vector((0, 0, 0.018)), brass, edge=0.012)
-    cylinder("tap_collar", 0.030, 0.02, base + Vector((0, 0, 0.145)), brass)
-    neck = 1.455
+    cylinder("tap_foot", 0.062, 0.024, base, brass)
+    cylinder("tap_body", 0.044, 0.15, base + Vector((0, 0, 0.018)), brass, edge=0.012)
+    cylinder("tap_collar", 0.036, 0.024, base + Vector((0, 0, 0.165)), brass)
+    neck = 1.500
     points = [base + Vector((0, 0, 0.10 + (neck - base.z - 0.10) * i / 6)) for i in range(7)]
     for i in range(1, 29):
         a = math.pi * i / 28
         points.append(Vector((base.x, base.y, neck)) + out * (reach / 2 * (1 - math.cos(a))) + Vector((0, 0, reach / 2 * math.sin(a))))
-    points += [Vector((SPOUT.x, SPOUT.y, z)) for z in (1.42, 1.385, 1.36)]
-    tube("tap_neck", points, 0.0205, brass)
-    cylinder("tap_mouth", 0.027, 0.045, SPOUT, brass, edge=0.006)
+    points += [Vector((SPOUT.x, SPOUT.y, z)) for z in (1.475, 1.45, 1.43)]
+    tube("tap_neck", points, 0.0255, brass)
+    cylinder("tap_mouth", 0.033, 0.050, SPOUT, brass, edge=0.006)
 
     # The lever turns in the plane we look at, on a pivot in front of the body.
-    pivot = base + Vector((0, -0.045, 0.085))
-    cylinder("tap_valve", 0.029, 0.03, base + Vector((0, -0.025, 0.085)), brass, toward=(0, -1, 0))
-    hub = cylinder("lever_hub", 0.026, 0.02, (0, -0.008, 0), brass, toward=(0, -1, 0))
-    arm = tube("lever_arm", [(0, -0.018, 0), (-0.05, -0.022, 0.004), (-0.145, -0.022, 0.012)], 0.0105, brass)
-    grip = ball("lever_grip", 0.031, (-0.165, -0.022, 0.014), m["china"])
+    pivot = base + PIVOT
+    cylinder("tap_valve", 0.036, 0.03, base + Vector((0, -0.030, PIVOT.z)), brass, toward=(0, -1, 0))
+    hub = cylinder("lever_hub", 0.032, 0.022, (0, -0.008, 0), brass, toward=(0, -1, 0))
+    arm = tube("lever_arm", [(0, -0.020, 0), (-0.06, -0.024, 0.004), (-0.170, -0.024, 0.012)], 0.0145, brass)
+    grip = ball("lever_grip", 0.045, (-0.200, -0.024, 0.014), m["china"])
     lever = bpy.data.objects.new("lever", None)
     bpy.context.scene.collection.objects.link(lever)
     lever.location = pivot
@@ -471,18 +519,18 @@ def tap(m):
 
 def kettle(m):
     body = [
-        (0.0, 0.004), (0.095, 0.004), *arc((0.100, 0.022), 0.018, -80, -8, 5), (0.128, 0.060), (0.139, 0.105), (0.136, 0.150), (0.120, 0.195), (0.094, 0.232), (0.078, 0.252), (0.076, 0.272), (0.084, 0.284),
+        (0.0, 0.004), (0.118, 0.004), *arc((0.123, 0.024), 0.020, -80, -8, 5), (0.157, 0.070), (0.170, 0.125), (0.166, 0.180), (0.146, 0.234), (0.114, 0.276), (0.096, 0.298), (0.094, 0.320), (0.103, 0.334),
     ]
-    inner = [(max(r - 0.0045, 0), z + 0.004 if i < 4 else z) for i, (r, z) in enumerate(body)]
-    shell = lathe("kettle", [*body, (0.082, 0.287), *reversed(inner)], KETTLE, m["glass"])
-    band = lathe("kettle_band", [(0.0965, 0.0), (0.104, 0.0), (0.112, 0.016), (0.108, 0.020), (0.0965, 0.0)], KETTLE, m["steel"])
-    neck = lathe("kettle_neck", [(0.0785, 0.236), (0.099, 0.232), (0.092, 0.250), (0.0825, 0.262), (0.0785, 0.236)], KETTLE, m["steel"])
-    grip = [KETTLE + Vector(p) for p in ((0.095, 0.01, 0.238), (0.150, 0.01, 0.262), (0.196, 0.01, 0.250), (0.212, 0.01, 0.205), (0.204, 0.01, 0.140), (0.176, 0.01, 0.088), (0.128, 0.01, 0.070))]
-    tube("kettle_grip", smooth(grip), 0.0135, m["handle"])
-    lip = [KETTLE + Vector(p) for p in ((-0.112, 0, 0.165), (-0.150, 0, 0.190), (-0.176, 0, 0.232), (-0.196, 0, 0.252))]
-    tube("kettle_spout", smooth(lip), 0.016, m["steel"])
-    made["water_shape"] = [(r - 0.006, z) for r, z in body[1:13] if r > 0]
-    return shell, band, neck
+    parts = [lathe("kettle", body, KETTLE, m["glass"])]
+    parts.append(lathe("kettle_band", [(0.119, 0.0), (0.127, 0.0), (0.136, 0.018), (0.132, 0.023), (0.119, 0.0)], KETTLE, m["steel"]))
+    parts.append(lathe("kettle_neck", [(0.097, 0.280), (0.120, 0.274), (0.112, 0.296), (0.100, 0.310), (0.097, 0.280)], KETTLE, m["steel"]))
+    grip = [Vector(p) for p in ((0.114, 0.01, 0.284), (0.176, 0.01, 0.312), (0.232, 0.01, 0.298), (0.252, 0.01, 0.244), (0.242, 0.01, 0.166), (0.208, 0.01, 0.104), (0.156, 0.01, 0.084))]
+    parts.append(tube("kettle_grip", smooth(grip), 0.017, m["handle"]))
+    lip = [Vector(p) for p in ((-0.138, 0, 0.196), (-0.184, 0, 0.226), (-0.214, 0, 0.276), (-0.238, 0, 0.300))]
+    parts.append(tube("kettle_spout", smooth(lip), 0.019, m["steel"]))
+    for part in parts:
+        part.location, part.scale = KETTLE, [KETTLE_SIZE] * 3
+    made["water_shape"] = [((r - 0.004) * KETTLE_SIZE, z * KETTLE_SIZE) for r, z in body[1:13] if r > 0]
 
 
 def smooth(points, steps=8):
@@ -504,7 +552,7 @@ def water(level):
     if level <= 0:
         return
     shape = made["water_shape"]
-    top = 0.012 + 0.180 * level
+    top = WATER[0] + (WATER[1] - WATER[0]) * level
     profile = [(0, 0.010)] + [(r, max(z, 0.010)) for r, z in shape if z < top]
     for (r0, z0), (r1, z1) in zip(shape, shape[1:]):
         if z0 < top <= z1:
@@ -514,31 +562,29 @@ def water(level):
 
 def hob(m):
     x, y, z = RING
-    box("hob", (x - 0.34, y - 0.235, 0.918), (x + 0.34, y + 0.235, z), m["enamel"], round=0.012, segments=4)
-    lathe("burner_dish", [(0.0, 0.001), (0.125, 0.001), (0.135, 0.006), (0.128, 0.008), (0, 0.004)], (x, y, z), m["steel"])
-    lathe("burner", [(0.0, 0.0), (0.070, 0.0), (0.072, 0.020), (0.066, 0.026), (0.056, 0.030), (0, 0.032)], (x, y, z), m["iron"])
+    box("hob", (x - 0.30, y - 0.245, 0.918), (x + 0.30, y + 0.245, z), m["enamel"], round=0.012, segments=4)
+    lathe("burner_dish", [(0.0, 0.001), (0.150, 0.001), (0.160, 0.006), (0.152, 0.008), (0, 0.004)], (x, y, z), m["steel"])
+    lathe("burner", [(0.0, 0.0), (0.094, 0.0), (0.097, 0.020), (0.090, 0.027), (0.076, 0.031), (0, 0.033)], (x, y, z), m["iron"])
     for i in range(4):
         a = math.radians(45 + 90 * i)
-        inner, outer = 0.055, 0.205
-        foot = [Vector((x + r * math.cos(a), y + r * math.sin(a), h)) for r, h in ((outer, z), (outer, z + 0.055), (outer - 0.02, z + 0.076), (inner, z + 0.078))]
+        inner, outer = 0.070, 0.215
+        foot = [Vector((x + r * math.cos(a), y + r * math.sin(a), h)) for r, h in ((outer, z), (outer, z + PAN - 0.030), (outer - 0.02, z + PAN - 0.010), (inner, z + PAN - 0.008))]
         tube(f"trivet_{i}", foot, 0.0085, m["iron"])
 
-    base = z + 0.086
+    base = z + PAN
     radius = 0.190
     outer = [(0, 0), *arc((radius - 0.030, 0.030), 0.030, -90, -5, 8), (radius + 0.004, 0.150), *arc((radius + 0.004, 0.156), 0.007, -40, 170, 8)]
     inner = [(radius - 0.006, 0.150), *arc((radius - 0.036, 0.036), 0.028, -5, -90, 8), (0, 0.008)]
     lathe("pan", [*outer, *inner], (x, y, base), m["red"])
     lathe("soup", [(0, 0.108), (0.12, 0.108), (radius - 0.008, 0.110)], (x, y, base), m["soup"])
-    grip = [Vector(p) for p in ((x + 0.186, y - 0.060, base + 0.125), (x + 0.235, y - 0.085, base + 0.135), (x + 0.30, y - 0.115, base + 0.142), (x + 0.385, y - 0.155, base + 0.146))]
-    tube("pan_grip", smooth(grip), 0.0155, m["handle"])
-    tube("pan_root", smooth(grip[:2]), 0.0185, m["steel"])
+    grip = [Vector(p) for p in ((x + 0.150, y - 0.120, base + 0.122), (x + 0.195, y - 0.165, base + 0.134), (x + 0.240, y - 0.220, base + 0.144), (x + 0.300, y - 0.300, base + 0.152))]
+    tube("pan_grip", smooth(grip), 0.019, m["handle"])
+    tube("pan_root", smooth(grip[:2]), 0.022, m["steel"])
 
-    knob_at = Vector((x, -0.628, 0.772))
-    cylinder("knob_plate", 0.064, 0.008, knob_at, m["brass"], toward=(0, -1, 0))
-    knob = cylinder("knob", 0.048, 0.040, knob_at + Vector((0, -0.006, 0)), m["china"], edge=0.012, toward=(0, -1, 0))
-    mark = box("knob_mark", (-0.006, -0.004, 0.004), (0.006, 0.004, 0.043), m["red"], round=0.002, origin=(0, 0, 0))
-    mark.location = knob_at + Vector((0, -0.047, 0))
-    made["knob_turn"] = mark
+    cylinder("knob_plate", 0.078, 0.008, KNOB, m["brass"], toward=(0, -1, 0))
+    knob = cylinder("knob", 0.060, 0.040, KNOB + Vector((0, -0.006, 0)), m["china"], edge=0.012, toward=(0, -1, 0))
+    mark = box("knob_mark", (-0.008, -0.004, 0.006), (0.008, 0.004, 0.054), m["red"], round=0.002, origin=(0, 0, 0))
+    mark.location = KNOB + Vector((0, -0.047, 0))
     return knob
 
 
@@ -546,40 +592,40 @@ def fridge(m):
     f = FRIDGE
     left, right, front, bottom, top = f["left"], f["right"], f["front"], f["bottom"], f["top"]
     butter, inside = m["butter"], m["inside"]
-    shell = box("fridge", (left, front, bottom), (right, -0.03, top), butter, round=0.075, segments=8)
+    shell = box("fridge", (left, front, bottom), (right, -0.03, top), butter, round=0.095, segments=10)
     wall = 0.055
-    hollow = box("fridge_hollow", (left + wall, front - 0.3, bottom + 0.10), (right - wall, -0.10, top - wall), inside, round=0.035, segments=6)
+    hollow = box("fridge_hollow", (left + wall, front - 0.3, bottom + 0.10), (right - wall, -0.092, top - wall), inside, round=0.035, segments=6)
     carve(shell, hollow)
-    lining = box("fridge_lining", (left + wall - 0.004, front + 0.012, bottom + 0.096), (right - wall + 0.004, -0.09, top - wall + 0.004), inside, round=0.035, segments=6)
-    lining_hollow = box("fridge_lining_hollow", (left + wall + 0.002, front - 0.3, bottom + 0.102), (right - wall - 0.002, -0.10, top - wall - 0.002), inside, round=0.033, segments=6)
+    lining = box("fridge_lining", (left + wall - 0.004, front + 0.012, bottom + 0.096), (right - wall + 0.004, -0.08, top - wall + 0.004), inside, round=0.035, segments=6)
+    lining_hollow = box("fridge_lining_hollow", (left + wall + 0.002, front - 0.3, bottom + 0.102), (right - wall - 0.002, -0.108, top - wall - 0.002), inside, round=0.033, segments=6)
     carve(lining, lining_hollow)
     for i, x in enumerate((left + 0.10, right - 0.10)):
         cylinder(f"fridge_foot_{i}", 0.025, 0.08, (x, front + 0.07, 0), m["dark"])
         cylinder(f"fridge_heel_{i}", 0.025, 0.08, (x, -0.10, 0), m["dark"])
 
     x0, x1 = left + wall + 0.006, right - wall - 0.006
-    shelves = (0.52, 0.86, 1.20)
+    shelves = (0.50, 0.81, 1.12)
     for i, z in enumerate(shelves):
-        box(f"fridge_shelf_{i}", (x0, front + 0.05, z), (x1, -0.11, z + 0.010), m["shelf"], round=0.002)
+        box(f"fridge_shelf_{i}", (x0, front + 0.05, z), (x1, -0.115, z + 0.010), m["shelf"], round=0.002)
         box(f"fridge_trim_{i}", (x0, front + 0.04, z - 0.004), (x1, front + 0.052, z + 0.014), m["steel"], round=0.003)
     box("fridge_drawer", (x0 + 0.01, front + 0.05, 0.20), (x1 - 0.01, -0.14, 0.42), m["shelf"], round=0.02)
 
     rng = random.Random("eggs")
     for i in range(5):
-        egg = ball(f"egg_{i}", 0.030, (x0 + 0.09 + 0.07 * i, front + 0.16, 0.86 + 0.042), m["egg"])
+        egg = ball(f"egg_{i}", 0.030, (x0 + 0.09 + 0.07 * i, front + 0.16, 0.81 + 0.042), m["egg"])
         egg.scale = (0.85, 0.85, 1.12)
         egg.rotation_euler = (rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), 0)
-    box("egg_tray", (x0 + 0.045, front + 0.11, 0.868), (x0 + 0.045 + 0.375, front + 0.21, 0.893), m["card"], round=0.006)
+    box("egg_tray", (x0 + 0.045, front + 0.11, 0.818), (x0 + 0.045 + 0.375, front + 0.21, 0.843), m["card"], round=0.006)
     for i, (x, y, r) in enumerate(((x0 + 0.13, 0.22, 0.052), (x0 + 0.235, 0.17, 0.048), (x0 + 0.20, 0.30, 0.050))):
         ball(f"tomato_{i}", r, (x, front + y, 0.21 + r), m["tomato"])
-    wedge = box("cheese", (x1 - 0.23, front + 0.12, 0.532), (x1 - 0.05, front + 0.26, 0.62), m["cheese"], round=0.010)
+    wedge = box("cheese", (x1 - 0.23, front + 0.12, 0.512), (x1 - 0.05, front + 0.26, 0.61), m["cheese"], round=0.010)
     wedge.rotation_euler.z = 0.25
-    lathe("jar", [(0, 0), (0.052, 0), (0.058, 0.01), (0.058, 0.11), (0.046, 0.125), (0.046, 0.14), (0, 0.14)], (x0 + 0.13, front + 0.20, 0.532), m["tomato"])
-    lathe("jar_lid", [(0, 0), (0.052, 0), (0.052, 0.022), (0, 0.022)], (x0 + 0.13, front + 0.20, 0.532 + 0.138), m["brass"])
+    lathe("jar", [(0, 0), (0.052, 0), (0.058, 0.01), (0.058, 0.11), (0.046, 0.125), (0.046, 0.14), (0, 0.14)], (x0 + 0.13, front + 0.20, 0.512), m["tomato"])
+    lathe("jar_lid", [(0, 0), (0.052, 0), (0.052, 0.022), (0, 0.022)], (x0 + 0.13, front + 0.20, 0.512 + 0.138), m["brass"])
 
     bottle = [(0, 0), (0.045, 0), (0.054, 0.010), (0.054, 0.150), (0.048, 0.180), (0.028, 0.225), (0.026, 0.262), (0.031, 0.268), (0.031, 0.282), (0, 0.283)]
-    lathe("milk", bottle, (x1 - 0.13, front + 0.17, 1.212), m["milk"])
-    lathe("milk_cap", [(0, 0), (0.033, 0), (0.033, 0.016), (0, 0.018)], (x1 - 0.13, front + 0.17, 1.212 + 0.276), m["red"])
+    lathe("milk", bottle, (x1 - 0.13, front + 0.17, 1.132), m["milk"])
+    lathe("milk_cap", [(0, 0), (0.033, 0), (0.033, 0.016), (0, 0.018)], (x1 - 0.13, front + 0.17, 1.132 + 0.276), m["red"])
 
     # The door hangs from its left edge.
     hinge = bpy.data.objects.new("fridge_hinge", None)
@@ -598,20 +644,20 @@ def fridge(m):
     hang(door)
     hang(box("fridge_seal", (left + 0.045, front - 0.012, bottom + 0.07), (right - 0.045, front - 0.002, top - 0.05), m["grey"], round=0.004))
     hang(box("door_lining", (left + 0.055, front - 0.014, bottom + 0.08), (right - 0.055, front + 0.004, top - 0.06), inside, round=0.006))
-    for i, z in enumerate((0.42, 0.86, 1.28)):
+    for i, z in enumerate((0.40, 0.80, 1.20)):
         hang(box(f"door_shelf_{i}", (left + 0.075, front - 0.008, z), (right - 0.075, front + 0.095, z + 0.014), inside, round=0.005))
         hang(box(f"door_rail_{i}", (left + 0.075, front + 0.084, z), (right - 0.075, front + 0.095, z + 0.075), m["shelf"], round=0.004))
-    hang(lathe("sauce", [(0, 0), (0.034, 0), (0.036, 0.14), (0.016, 0.19), (0.016, 0.225), (0, 0.226)], (left + 0.18, front + 0.045, 0.875), m["red"]))
-    hang(lathe("juice", [(0, 0), (0.038, 0), (0.040, 0.18), (0.020, 0.23), (0.020, 0.262), (0, 0.264)], (left + 0.32, front + 0.045, 0.435), m["cheese"]))
+    hang(lathe("sauce", [(0, 0), (0.034, 0), (0.036, 0.14), (0.016, 0.19), (0.016, 0.225), (0, 0.226)], (left + 0.18, front + 0.045, 0.815), m["red"]))
+    hang(lathe("juice", [(0, 0), (0.038, 0), (0.040, 0.18), (0.020, 0.23), (0.020, 0.262), (0, 0.264)], (left + 0.32, front + 0.045, 0.415), m["cheese"]))
     grip_x = right - 0.085
-    grip = [Vector((grip_x, front - thick - 0.012 - d, z)) for d, z in ((-0.004, 1.02), (0.030, 1.03), (0.046, 1.07), (0.048, 1.18), (0.046, 1.29), (0.030, 1.33), (-0.004, 1.34))]
-    hang(tube("fridge_grip", smooth(grip), 0.0145, m["steel"]))
-    badge = tube("fridge_badge", [Vector((left + width / 2 - 0.10 + 0.20 * i / 24, front - thick - 0.014, 1.60 + 0.010 * math.sin(i / 24 * 4 * math.pi))) for i in range(25)], 0.0055, m["steel"])
+    grip = [Vector((grip_x, front - thick - 0.012 - d, z)) for d, z in ((-0.004, 0.94), (0.030, 0.95), (0.050, 0.99), (0.053, 1.11), (0.050, 1.23), (0.030, 1.27), (-0.004, 1.28))]
+    hang(tube("fridge_grip", smooth(grip), 0.0175, m["steel"]))
+    badge = tube("fridge_badge", [Vector((left + width / 2 - 0.10 + 0.20 * i / 24, front - thick - 0.014, 1.49 + 0.010 * math.sin(i / 24 * 4 * math.pi))) for i in range(25)], 0.0055, m["steel"])
     hang(badge)
 
 
 def fuse_box(m):
-    x, z = 1.30, 2.04
+    x, z = FUSE
     box("fuse_back", (x - 0.225, -0.012, z - 0.185), (x + 0.225, 0, z + 0.185), m["oak"], round=0.008)
     box("fuse_box", (x - 0.19, -0.105, z - 0.15), (x + 0.19, -0.008, z + 0.15), m["grey"], round=0.022, segments=5)
     box("fuse_slot", (x + 0.035, -0.109, z - 0.095), (x + 0.095, -0.100, z + 0.095), m["dark"], round=0.004)
@@ -649,7 +695,7 @@ def small_things(m):
         part.rotation_euler.z = 0.32
 
     # A plant on the sill, dark against the sky
-    pot = Vector((0.66, -0.030, WINDOW[2]))
+    pot = Vector((WINDOW[1] - 0.13, -0.030, WINDOW[2]))
     lathe("pot", [(0, 0), (0.038, 0), (0.050, 0.075), (0.056, 0.076), (0.056, 0.095), (0.047, 0.095), (0.044, 0.080), (0, 0.078)], pot, m["clay"])
     rng = random.Random("leaves")
     bm = bmesh.new()
@@ -670,10 +716,10 @@ def small_things(m):
     from_bmesh("plant", bm, m["leaf"]).location = pot
 
     # A board and a jar of spoons, between the fridge and the window
-    board = box("board", (-0.60, -0.022, 0.925), (-0.385, 0.0, 1.27), m["board"], round=0.012, origin=(-0.49, 0, 0.925))
+    board = box("board", (-0.70, -0.022, 0.925), (-0.49, 0.0, 1.25), m["board"], round=0.012, origin=(-0.595, 0, 0.925))
     board.rotation_euler.x = math.radians(9)
     board.location.y = -0.088
-    crock = Vector((-0.37, -0.20, 0.92))
+    crock = Vector((-0.585, -0.21, 0.92))
     lathe("crock", [(0, 0), (0.050, 0), (0.060, 0.012), (0.062, 0.125), (0.066, 0.135), (0.056, 0.135), (0.054, 0.02), (0, 0.02)], crock, m["china"])
     for i, (dx, dy, long) in enumerate(((-0.055, 0.02, 0.300), (0.030, 0.03, 0.275), (0.004, -0.02, 0.325))):
         tip = crock + Vector((dx, dy, long))
@@ -682,7 +728,7 @@ def small_things(m):
         bowl.scale = (0.85, 0.35, 1.25)
 
     # A tea towel over the cupboard door
-    towel = [(-0.60, "cloth"), (-0.575, "stripe"), (-0.560, "cloth"), (-0.420, "stripe"), (-0.405, "cloth"), (-0.375, None)]
+    towel = [(-0.68, "cloth"), (-0.655, "stripe"), (-0.638, "cloth"), (-0.482, "stripe"), (-0.465, "cloth"), (-0.44, None)]
     for i, ((x0, mat), (x1, _)) in enumerate(zip(towel, towel[1:])):
         bm = bmesh.new()
         columns = 10
@@ -711,28 +757,44 @@ def lights(m):
         made[name] = thing
         return thing
 
-    moon = light("moon", "SUN", (0, 0, 5), 1.0, (0.55, 0.72, 1.0), angle=math.radians(0.8))
+    def falls_on(bulb, names):
+        lit = bpy.data.collections.new(bulb.name)
+        for name in names:
+            lit.objects.link(made[name])
+        bulb.light_linking.receiver_collection = lit
+
+    shapes = {name for name, thing in made.items() if getattr(thing, "type", None) in ("MESH", "CURVE")}
+    moon = light("moon", "SUN", (0, 0, 5), 4.0, (0.55, 0.72, 1.0), angle=math.radians(0.8))
     moon.rotation_mode = "QUATERNION"
-    moon.rotation_quaternion = Vector((-0.30, -0.74, -0.60)).to_track_quat("-Z", "Y")
+    moon.rotation_quaternion = Vector((-0.11, -0.62, -0.77)).to_track_quat("-Z", "Y")
     # The sky outside is small in the frame, so its light comes through the window as a sheet.
     x0, x1, z0, z1 = WINDOW
-    sky = light("sky_light", "AREA", ((x0 + x1) / 2, 0.14, (z0 + z1) / 2), 1.1, (0.42, 0.62, 1.0), shape="RECTANGLE", size=x1 - x0, size_y=z1 - z0)
+    sky = light("sky_light", "AREA", ((x0 + x1) / 2, 0.14, (z0 + z1) / 2), 4.0, (0.42, 0.62, 1.0), shape="RECTANGLE", size=x1 - x0, size_y=z1 - z0)
     sky.rotation_euler = (math.radians(-90), 0, 0)
     sky.visible_camera = False
     sky.visible_glossy = False
 
-    globe = glowing("globe", (1.0, 0.56, 0.22), 13.0)
-    ball("lamp_globe", 0.150, LAMP, globe)
+    globe = ball("lamp_globe", 0.150, LAMP, glowing("globe", (1.0, 0.80, 0.55), 0))
+    globe.visible_shadow = globe.visible_diffuse = False
+    light("lamp", "POINT", LAMP, 62, LAMP_COLOR, shadow_soft_size=0.15).visible_camera = False
     cylinder("lamp_cap", 0.052, 0.045, LAMP + Vector((0, 0, 0.135)), m["brass"], edge=0.012)
     tube("lamp_cord", [LAMP + Vector((0, 0, h)) for h in (0.17, 0.5, 0.66)], 0.006, m["cord"])
 
     f = FRIDGE
-    light("fridge_light", "AREA", ((f["left"] + f["right"]) / 2, f["front"] + 0.16, f["top"] - 0.075), 13, (0.72, 0.89, 1.0), shape="RECTANGLE", size=0.42, size_y=0.12)
-    light("fridge_fill", "POINT", ((f["left"] + f["right"]) / 2, f["front"] + 0.10, 0.98), 5, (0.72, 0.89, 1.0), shadow_soft_size=0.12)
+    # One bulb for what's in the fridge, and one, brighter, for what its light falls on outside.
+    middle = (f["left"] + f["right"]) / 2
+    within = [light("fridge_light", "AREA", (middle, f["front"] + 0.16, f["top"] - 0.075), 1.1, FRIDGE_COLOR, shape="RECTANGLE", size=0.42, size_y=0.12)]
+    within.append(light("fridge_glow", "POINT", (middle, f["front"] + 0.02, 0.95), 0.5, FRIDGE_COLOR, shadow_soft_size=0.2))
+    spill = light("fridge_spill", "POINT", (middle, f["front"], 1.05), 7, FRIDGE_COLOR, shadow_soft_size=0.22)
+    falls_on(spill, shapes - made["in_fridge"])
+    for bulb in within:
+        falls_on(bulb, shapes & made["in_fridge"])
 
-    for i in range(10):
-        a = 2 * math.pi * i / 10
-        light(f"flame_{i}", "POINT", RING + Vector((0.100 * math.cos(a), 0.100 * math.sin(a), 0.044)), 0.42, (0.16, 0.42, 1.0), shadow_soft_size=0.012)
+    # The hob is so near the flames that it needs dimmer ones, or it would outshine them.
+    for i in range(20):
+        a = 2 * math.pi * (i // 2) / 10
+        flame = light(f"flame_{i}", "POINT", RING + Vector((0.118 * math.cos(a), 0.118 * math.sin(a), 0.055)), (0.42, 0.05)[i % 2], (0.16, 0.42, 1.0), shadow_soft_size=0.012)
+        falls_on(flame, [name for name in shapes if (name in ("hob", "burner", "burner_dish") or name.startswith("trivet")) == bool(i % 2)])
     light("match_light", "POINT", MATCHBOX + Vector((0.02, -0.03, 0.16)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)
     light("match_ring_light", "POINT", RING + Vector((-0.15, -0.16, 0.10)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)
 
@@ -741,22 +803,22 @@ def only(which):
     """Leaves one light burning."""
     show = {
         "moon": ("moon", "sky_light"),
-        "lamp": (),
-        "fridge": ("fridge_light", "fridge_fill"),
-        "ring": tuple(f"flame_{i}" for i in range(10)),
+        "lamp": ("lamp",),
+        "fridge": ("fridge_light", "fridge_glow", "fridge_spill"),
+        "ring": tuple(f"flame_{i}" for i in range(20)),
         "match": ("match_light",),
         "match_ring": ("match_ring_light",),
     }[which]
     for name, thing in made.items():
         if getattr(thing, "type", None) == "LIGHT":
             thing.hide_render = name not in show
-    bpy.data.materials["globe"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 13.0 if which == "lamp" else 0.0
+    bpy.data.materials["globe"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 2.4 if which == "lamp" else 0.0
     bpy.data.materials["sky"].node_tree.nodes["glow"].inputs["Strength"].default_value = 1.0 if which == "moon" else 0.0
 
 
 # ------------------------------------------------------------- what can move
 
-DOOR_OPENS = 104
+DOOR_OPENS = 101
 LEVER_TURNS = 68
 
 
@@ -764,18 +826,21 @@ def pose(door=0.0, lever=0.0, water_level=0.0, fuse=1.0, knob=0.0, milk=0.0):
     made["fridge_hinge"].rotation_euler.z = math.radians(-DOOR_OPENS * door)
     made["lever"].rotation_euler.y = math.radians(LEVER_TURNS * lever)
     made["fuse_pivot"].rotation_euler.x = math.radians(-38 + 76 * (1 - fuse))
-    made["knob_turn"].rotation_euler.y = math.radians(-90 * knob)
+    made["knob_mark"].rotation_euler.y = math.radians(-90 * knob)
+    # What spills out comes from just inside the opening, and leans out with the door.
+    made["fridge_spill"].location.y = FRIDGE["front"] + 0.10 - 0.30 * door
     water(water_level)
 
 
 def camera():
     data = bpy.data.cameras.new("camera")
     data.sensor_fit = "HORIZONTAL"
-    data.angle = 2 * math.atan(1.80 / 6.10)
+    data.angle = 2 * math.atan(1.55 / 6.2)
     thing = bpy.data.objects.new("camera", data)
     bpy.context.scene.collection.objects.link(thing)
-    thing.location = (0.08, -6.6, 2.45)
-    aim = Vector((0.08, -0.3, 1.255))
-    thing.rotation_euler = (aim - thing.location).to_track_quat("-Z", "Y").to_euler()
+    # Level, so that what's upright stays upright, and shifted down to look at the kitchen from a little above.
+    thing.location = (-0.10, -6.6, 2.75)
+    thing.rotation_euler = (math.radians(90), 0, 0)
+    data.shift_y = (1.10 - 2.75) / 3.10
     bpy.context.scene.camera = thing
     made["camera"] = thing

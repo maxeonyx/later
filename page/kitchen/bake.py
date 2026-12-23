@@ -18,6 +18,7 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scene
 
@@ -61,39 +62,37 @@ def layout():
                 y = f["front"] - 0.01 - r * math.sin(a) - off * math.cos(a)
                 sweep += [(x, y, f["bottom"]), (x, y, f["top"])]
     sweep += corners((f["left"], f["front"], f["bottom"]), (f["right"], f["front"], f["top"]))
-    base, spout, kettle, ring = Vector((-0.045, -0.085, 0.92)), scene.SPOUT, scene.KETTLE, scene.RING
-    pivot = base + Vector((0, -0.045, 0.085))
-    k = Vector((ring.x, -0.65, 0.772))
-    fx, fz = 1.30, 2.04
+    base, spout, kettle, ring = scene.TAP, scene.SPOUT, scene.KETTLE, scene.RING
+    pivot, k, (fx, fz) = base + scene.PIVOT, scene.KNOB, scene.FUSE
     x0, x1, z0, z1 = scene.WINDOW
     parts = dict(
         door=around(sweep, 0.008),
-        lever=around([pivot + Vector((x, -0.02, z)) for x in (-0.205, 0.03) for z in (-0.045, 0.205)]),
-        water=around(corners(kettle + Vector((-0.15, -0.15, 0)), kettle + Vector((0.15, 0.15, 0.235)))),
+        lever=around([pivot + Vector((x, -0.02, z)) for x in (-0.255, 0.050) for z in (-0.045, 0.255)]),
+        water=around(corners(kettle + Vector((-0.175, -0.175, 0)), kettle + Vector((0.175, 0.175, 0.27)))),
         fuse=around(corners((fx + 0.02, -0.21, fz - 0.115), (fx + 0.11, -0.09, fz + 0.115))),
-        knob=around(corners(k + Vector((-0.066, -0.03, -0.066)), k + Vector((0.066, 0, 0.066)))),
+        knob=around(corners(k + Vector((-0.080, -0.05, -0.080)), k + Vector((0.080, 0, 0.080)))),
     )
     places = dict(
-        tap=around([base + Vector((-0.22, 0, 0)), base + Vector((0, 0, 0.75)), spout + Vector((0.06, 0, 0))]),
-        ring=around(corners(k + Vector((-0.09, 0, -0.09)), k + Vector((0.09, 0, 0.09)))),
-        hob=around(corners(ring + Vector((-0.24, -0.24, -0.02)), ring + Vector((0.38, 0.24, 0.26)))),
+        tap=around([base + Vector((-0.26, 0, 0)), base + Vector((0, 0, 0.75)), spout + Vector((0.06, 0, 0))]),
+        ring=around(corners(k + Vector((-0.10, 0, -0.10)), k + Vector((0.10, 0, 0.10)))),
+        hob=around(corners(ring + Vector((-0.24, -0.24, -0.02)), ring + Vector((0.34, 0.24, 0.28)))),
         fridge=around(corners((f["left"], f["front"] - 0.08, f["bottom"]), (f["right"], f["front"], f["top"]))),
         fuse=around(corners((fx - 0.19, -0.105, fz - 0.15), (fx + 0.19, -0.105, fz + 0.15))),
         window=around(corners((x0, 0.07, z0), (x1, 0.07, z1)), 0),
         lamp=around(corners(scene.LAMP - Vector((0.15, 0, 0.15)), scene.LAMP + Vector((0.15, 0, 0.15)))),
         matchbox=around(corners(scene.MATCHBOX - Vector((0.1, 0.05, 0)), scene.MATCHBOX + Vector((0.1, 0.05, 0.05)))),
-        kettle=around(corners(kettle + Vector((-0.2, -0.1, 0)), kettle + Vector((0.21, 0.1, 0.28)))),
+        kettle=around(corners(kettle + Vector((-0.24, -0.1, 0)), kettle + Vector((0.26, 0.1, 0.34)))),
     )
-    top = ring + Vector((0, 0, 0.196))
+    top = ring + Vector((0, 0, scene.PAN + 0.110))
     marks = dict(
         spout=at(spout + Vector((0, 0, 0.002))),
-        kettle_low=at(kettle + Vector((0, 0, 0.012))),
-        kettle_high=at(kettle + Vector((0, 0, 0.192))),
-        stream=at(spout + Vector((0.011, 0, 0)))[0] - at(spout)[0],
+        kettle_low=at(kettle + Vector((0, 0, scene.WATER[0]))),
+        kettle_high=at(kettle + Vector((0, 0, scene.WATER[1]))),
+        stream=at(spout + Vector((0.014, 0, 0)))[0] - at(spout)[0],
         ring=at(ring + Vector((0, 0, 0.034))),
-        ring_across=at(ring + Vector((0.078, 0, 0.034)))[0] - at(ring + Vector((0, 0, 0.034)))[0],
-        ring_down=at(ring + Vector((0, -0.078, 0.034)))[1] - at(ring + Vector((0, 0, 0.034)))[1],
-        flame=at(ring + Vector((0, 0, 0.034)))[1] - at(ring + Vector((0, 0, 0.082)))[1],
+        ring_across=at(ring + Vector((0.100, 0, 0.034)))[0] - at(ring + Vector((0, 0, 0.034)))[0],
+        ring_down=at(ring + Vector((0, -0.100, 0.034)))[1] - at(ring + Vector((0, 0, 0.034)))[1],
+        flame=at(ring + Vector((0, 0, 0.034)))[1] - at(ring + Vector((0, 0, 0.112)))[1],
         soup=at(top),
         soup_across=at(top + Vector((0.18, 0, 0)))[0] - at(top)[0],
         soup_down=at(top + Vector((0, -0.18, 0)))[1] - at(top)[1],
@@ -116,6 +115,7 @@ def jobs(parts):
         yield f"fridge_{i}", "fridge", dict(door=open_), None, 0.7
     yield "match", "match", {}, None, 0.5
     yield "match_ring", "match_ring", {}, None, 0.5
+    yield "door_open_ring", "ring", dict(door=1, knob=1), parts["door"], 0.8
     small = [
         *((f"lever_{i}", dict(lever=i / (LEVER_FRAMES - 1)), "lever") for i in range(LEVER_FRAMES)),
         *((f"water_{i}", dict(water_level=i / (WATER_FRAMES - 1)), "water") for i in range(WATER_FRAMES)),
