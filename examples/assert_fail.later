@@ -1,2 +1,5 @@
 # Assert that fails
+fn assert(it) {
+    if not it { throw("assertion failed") }
+}
 assert(1 + 1 == 3)

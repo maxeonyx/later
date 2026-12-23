@@ -1,4 +1,5 @@
 # Debug print
+fn debug(value) print("debug: {value}")
 let x = 42
 debug(x)
 x

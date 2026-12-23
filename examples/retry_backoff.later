@@ -2,26 +2,28 @@
 fn retry-with-backoff(action, max-attempts) {
     let mut attempt = 1
     let mut delay = 10
-    
+
     loop {
-        handle {
-            action()
-            print("succeeded after {attempt} attempts")
-            break
-        } error e {
+        with error(e) {
             if attempt >= max-attempts {
-                send error with e
+                throw(e)
             }
-            sleep(delay)
+            sleep(delay) await
             delay = delay * 2
             attempt = attempt + 1
             continue
         }
+
+        action()
+        print("succeeded after {attempt} attempts")
+        break
     }
 }
 
+let mut tries = 0
 retry-with-backoff(fn() {
-    if random() < 0.7 {
-        send error with "transient failure"
+    tries = tries + 1
+    if tries < 3 {
+        throw("transient failure")
     }
 }, 5)

@@ -4,4 +4,4 @@ fn do-nothing() {
     let y = 2
     # no return
 }
-do-nothing()
+do-nothing() print

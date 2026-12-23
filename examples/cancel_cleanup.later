@@ -1,16 +1,21 @@
 # Cancellation: cleanup runs when cancelled
 
-let cleanup-ran = mut false
+let mut cleanup-ran = false
 
-spawn {
-    let resource = acquire-resource()
-    # This will be cancelled before completing
-    long-running-operation()
-    resource | close
-} as task
+nursery {
+    spawn {
+        let file = open("data.txt")
+        defer {
+            file close
+            cleanup-ran = true
+        }
+        # This will be cancelled before completing
+        sleep(1000) await
+    } as task
 
-# Cancel the task
-task | cancel
+    # Cancel the task
+    task cancel
+}
 
 # The runtime should have run cleanup despite cancellation
 if cleanup-ran {

@@ -1,11 +1,10 @@
 # Error during cleanup - first error wins
 fn work() {
-    defer { 
-        panic("cleanup error")  # This is logged but doesn't replace original
+    defer {
+        throw("cleanup error")  # This goes along with the original but doesn't replace it
     }
-    panic("original error")
+    throw("original error")
 }
 
-work() | handle {
-    panic msg { print(msg) }
-}
+with error(msg) { print(msg) }
+work()

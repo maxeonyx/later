@@ -1,19 +1,21 @@
 # Cancellation propagates to child tasks
 
-let log = mut []
+let mut log = []
 
-spawn {
+nursery {
     spawn {
-        defer { log = [...log, "child cancelled"] }
-        long-running-operation()
-    } as child
-    
-    defer { log = [...log, "parent cancelled"] }
-    
-    child | await
-} as parent
+        defer { log = [...log, "parent cancelled"] }
 
-parent | cancel
-parent | await
+        nursery {
+            spawn {
+                defer { log = [...log, "child cancelled"] }
+                sleep(1000) await
+            }
+        }
+    } as parent
 
-log | join("\n")
+    parent cancel
+    parent await
+}
+
+log join("\n")

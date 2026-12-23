@@ -1,20 +1,11 @@
 # 100 defers in sequence
+let mut count = 0
 fn setup-defers(n) {
     if n > 0 {
-        defer { 
-            # Each defer contributes to count
-        }
+        defer { count = count + 1 }
         setup-defers(n - 1)
     }
 }
 
-let mut count = 0
-{
-    let mut i = 0
-    loop {
-        if i >= 100 { break }
-        defer { count = count + 1 }
-        i = i + 1
-    }
-}
+setup-defers(100)
 print("{count} cleanups ran")

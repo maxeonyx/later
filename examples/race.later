@@ -1,17 +1,21 @@
 # Race combinator: first to complete wins, others cancelled
 
-let tasks = [
-    spawn { 
-        sleep(100)
-        "slow"
-    },
-    spawn { 
-        "first"
-    },
-    spawn { 
-        sleep(200)
-        "slower"
-    },
-]
+nursery {
+    let tasks = [
+        spawn {
+            defer { print("slow cancelled") }
+            sleep(100) await
+            "slow"
+        },
+        spawn {
+            "first"
+        },
+        spawn {
+            defer { print("slower cancelled") }
+            sleep(200) await
+            "slower"
+        },
+    ]
 
-tasks | race | await
+    tasks race await
+}

@@ -1,2 +1,2 @@
-# Pipe to method syntax
-"hello" | .len()
+# Method-style call, with empty brackets
+"hello" len()

@@ -6,8 +6,8 @@ loop {
         break
     }
     let file = open("file.txt")
-    file | close
+    file close
     count = count + 1
     i = i + 1
 }
-count | to-string + " resources closed"
+count to-string + " resources closed"

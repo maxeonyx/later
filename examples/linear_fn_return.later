@@ -4,5 +4,5 @@ fn get-resource() {
 }
 
 let f = get-resource()
-f | close
+f close
 "done"

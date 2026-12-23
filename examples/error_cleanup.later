@@ -1,9 +1,8 @@
 # Error propagates but cleanup still runs
 fn work() {
     defer { print("cleanup ran") }
-    panic("oops")
+    throw("oops")
 }
 
-work() | handle {
-    panic msg { print("error: {msg}") }
-}
+with error(msg) { print("error: {msg}") }
+work()

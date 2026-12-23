@@ -1,14 +1,9 @@
-# Multiple cleanup errors - all are logged
+# Multiple cleanup errors - all still run
 fn work() {
-    defer { panic("cleanup 1") }
-    defer { panic("cleanup 2") }
-    defer { panic("cleanup 3") }
-    panic("original")
+    defer { throw("cleanup 1") }
+    defer { throw("cleanup 2") }
+    defer { throw("cleanup 3") }
+    throw("original")
 }
 
-work() | handle {
-    panic msg { 
-        # All cleanup errors were logged
-        print("all cleanup errors logged")
-    }
-}
+work()

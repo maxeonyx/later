@@ -1,7 +1,7 @@
-# ERROR: Pattern match with unconsumed branch
-let resource = open("data.txt")
+# ERROR: Branch that doesn't consume
+let file = open("data.txt")
 
 if true {
-    resource | close
+    file close
 }
-# Error: resource not consumed in else branch (implicit)
+# Error: file not consumed in else branch (implicit)

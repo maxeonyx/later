@@ -1,16 +1,18 @@
 # Demonstrates cancellation flag checks in loops
 let mut iterations = 0
 
-spawn {
-    loop {
-        iterations = iterations + 1
-        # Cancellation point is checked here automatically
-    }
-} as task
+nursery {
+    spawn {
+        loop {
+            iterations = iterations + 1
+            # Cancellation point is checked here automatically
+        }
+    } as task
 
-sleep(1)  # Let it run briefly
-task | cancel
-task | await-cancelled
+    sleep(1) await  # Let it run briefly
+    task cancel
+    task await
+}
 
 print("iterations: {iterations}")
 "cancelled"

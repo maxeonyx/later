@@ -2,8 +2,8 @@
 let result = nursery {
     let file = open("test.txt")
     spawn {
-        sleep(10)
+        sleep(10) await
     }
-    file  # Error: file escapes nursery but tasks might still reference it
+    file  # Error: nobody has file while the nursery waits for its tasks
 }
-result | close
+result close

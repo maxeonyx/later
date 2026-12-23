@@ -1,15 +1,14 @@
 # Spawn 100 concurrent tasks
+# No lock: a task only gives way to another where it awaits or goes round a loop
 let mut completed = 0
-let lock = mutex()
 
 nursery {
     let mut i = 0
     loop {
         if i >= 100 { break }
         spawn {
-            lock | acquire
+            sleep(1) await
             completed = completed + 1
-            lock | release
         }
         i = i + 1
     }

@@ -1,8 +1,10 @@
 # Double cancel is a no-op
-spawn {
-    sleep(1000)
-} as task
+nursery {
+    spawn {
+        sleep(1000) await
+    } as task
 
-task | cancel
-task | cancel  # No error, just a no-op
+    task cancel
+    task cancel  # No error, just a no-op
+}
 print("ok")

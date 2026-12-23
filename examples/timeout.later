@@ -1,16 +1,18 @@
 # Timeout as structured concurrency
-let result = [
-    spawn {
-        sleep(1000)
-        "slow"
-    },
-    spawn {
-        sleep(10)
-        timeout
-    },
-] | race | await
+let result = nursery {
+    [
+        spawn {
+            sleep(1000) await
+            "slow"
+        },
+        spawn {
+            sleep(10) await
+            "timeout"
+        },
+    ] race await
+}
 
-if result == timeout {
+if result == "timeout" {
     "timed out"
 } else {
     result

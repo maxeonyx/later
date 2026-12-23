@@ -1,9 +1,11 @@
 # OK: Linear value consumed in both branches
 
+fn some-condition() true
+
 let file = open("data.txt")
 if some-condition() {
-    file | close
+    file close
 } else {
-    file | close
+    file close
 }
 "done"

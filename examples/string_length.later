@@ -1,2 +1,2 @@
 # String length
-"hello" | len
+"hello" len

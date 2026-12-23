@@ -4,7 +4,7 @@ fn process() {
     if true {
         return "early"  # file is not consumed!
     }
-    file | close
+    file close
     "done"
 }
 process()

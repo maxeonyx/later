@@ -1,14 +1,15 @@
-# Cancellation is an effect that can be caught
-spawn {
-    handle {
-        loop {
-            sleep(1)
+# Cancellation is an effect that can be handled
+nursery {
+    spawn {
+        with cancel() {
+            print("caught cancellation")
         }
-    } cancel _ {
-        "caught cancellation"
-    }
-} as task
+        loop {
+            sleep(1) await
+        }
+    } as task
 
-sleep(10)
-task | cancel
-task | await
+    sleep(10) await
+    task cancel
+    task await
+}

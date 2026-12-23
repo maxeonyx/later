@@ -1,3 +1,4 @@
 # ERROR: Wrong number of arguments
+# One more than the names flows in from the left, and this is two more
 fn add(a, b) a + b
-add(1, 2, 3)
+add(1, 2, 3, 4)

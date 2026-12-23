@@ -1,4 +1,6 @@
 # Loop that breaks with a value
+fn compute-something() 42
+
 let result = loop {
     let x = compute-something()
     if x > 40 {

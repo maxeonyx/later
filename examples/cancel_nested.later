@@ -1,23 +1,26 @@
 # Nested cleanup runs in reverse order
 
-let log = mut []
+let mut log = []
 
-spawn {
-    let outer = acquire("outer") with {
-        log = [...log, "outer cleanup"]
-    }
-    
-    let inner = acquire("inner") with {
-        log = [...log, "inner cleanup"]
-    }
-    
-    long-running-operation()
-    
-    inner | close
-    outer | close
-} as task
+nursery {
+    spawn {
+        let outer = open("outer.txt")
+        defer {
+            outer close
+            log = [...log, "outer cleanup"]
+        }
 
-task | cancel
-task | await
+        let inner = open("inner.txt")
+        defer {
+            inner close
+            log = [...log, "inner cleanup"]
+        }
 
-log | join("\n")
+        sleep(1000) await
+    } as task
+
+    task cancel
+    task await
+}
+
+log join("\n")

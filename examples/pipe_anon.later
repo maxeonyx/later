@@ -1,2 +1,2 @@
-# Pipe into anonymous function
-10 | fn(x) { x * x }
+# Flow into an anonymous function
+10 { as x; x * x }

@@ -1,14 +1,14 @@
 # One child error cancels all siblings
+with error(e) { }  # caught
+
 nursery {
     spawn {
         defer { print("sibling cancelled") }
-        sleep(1000)
+        sleep(1000) await
     }
-    
+
     spawn {
-        sleep(10)
-        panic("error!")
+        sleep(10) await
+        throw("error!")
     }
-} | handle {
-    panic _ { "caught" }
 }

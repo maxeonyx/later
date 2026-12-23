@@ -3,7 +3,7 @@ fn nest(n) {
     if n == 0 {
         n
     } else {
-        { nest(n - 1) + 1 }
+        ( nest(n - 1) + 1 )
     }
 }
 

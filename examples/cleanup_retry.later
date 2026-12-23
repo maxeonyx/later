@@ -1,31 +1,29 @@
 # Cleanup with retry
 
-let log = mut []
-let attempts = mut 0
+let mut log = []
+let mut attempts = 0
 
-fn flaky-close(resource) {
+fn flaky-flush() {
     attempts = attempts + 1
-    log = [...log, "retry " + attempts | to-string]
     if attempts < 3 {
-        send io-error with "transient failure"
+        throw("transient failure")
     }
     log = [...log, "cleanup succeeded"]
 }
 
-let resource = open-resource()
-
-handle {
-    loop {
-        handle {
-            resource | flaky-close
-            break
-        } io-error _ {
-            if attempts >= 3 {
-                break
+(
+    let file = open("data.txt")
+    defer { file close }
+    defer {
+        loop {
+            with error(e) {
+                log = [...log, "retry {attempts}"]
+                continue
             }
-            continue
+            flaky-flush()
+            break
         }
     }
-}
+)
 
-log | join("\n")
+log join("\n")

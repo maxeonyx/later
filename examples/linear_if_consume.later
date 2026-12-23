@@ -1,8 +1,8 @@
 # Linear value must be consumed in both branches of if
 let file = open("test.txt")
 if true {
-    file | close
+    file close
 } else {
-    file | close
+    file close
 }
 "done"

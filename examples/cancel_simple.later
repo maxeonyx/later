@@ -1,9 +1,11 @@
 # Simple task cancellation
-spawn {
-    loop {
-        # This will be cancelled
-    }
-} as task
+nursery {
+    spawn {
+        loop {
+            # This will be cancelled
+        }
+    } as task
 
-task | cancel
+    task cancel
+}
 "cancelled"

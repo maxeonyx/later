@@ -1,6 +1,7 @@
 # Defer in loop runs each iteration
 let mut i = 0
 loop {
+    # It sees i as it is when it runs, at the end of the iteration
     defer { print(i) }
     i = i + 1
     if i >= 3 {

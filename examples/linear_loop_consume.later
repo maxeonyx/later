@@ -1,7 +1,9 @@
 # Error: can't consume a linear value in a loop
 # (loop might run 0 times or N times)
 let file = open("test.txt")
+let mut i = 0
 loop {
-    file | close  # Error: cannot consume here
-    break
+    if i >= 3 { break }
+    file close  # Error: cannot consume here
+    i = i + 1
 }

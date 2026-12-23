@@ -1,3 +1,3 @@
-# Basic pipe operator - applies function to value
+# Basic postfix application - the value flows into the function
 fn add-two(x) x + 2
-3 | add-two
+3 add-two

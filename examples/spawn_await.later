@@ -1,7 +1,9 @@
 # Spawn and await a task
 
-let task = spawn {
-    40 + 2
-}
+nursery {
+    let task = spawn {
+        40 + 2
+    }
 
-task | await
+    task await
+}

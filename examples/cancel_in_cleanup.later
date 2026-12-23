@@ -1,17 +1,19 @@
 # During cleanup, cancellation is blocked
 let mut log = []
 
-spawn {
-    defer {
-        # This cleanup cannot be cancelled
-        sleep(100)  # Slow cleanup
-        log = [...log, "cleanup completed fully"]
-    }
-    sleep(1000)
-} as task
+nursery {
+    spawn {
+        defer {
+            # This cleanup cannot be cancelled
+            sleep(100) await  # Slow cleanup
+            log = [...log, "cleanup completed fully"]
+        }
+        sleep(1000) await
+    } as task
 
-sleep(10)
-task | cancel
-task | await-cancelled
+    sleep(10) await
+    task cancel
+    task await
+}
 
-log | join("\n")
+log join("\n")

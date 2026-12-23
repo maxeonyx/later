@@ -1,12 +1,15 @@
 # Parent cancel propagates to all children
-spawn {
+nursery {
     spawn {
-        defer { print("child cancelled") }
-        sleep(1000)
-    } as child
-    child | await
-} as parent
+        nursery {
+            spawn {
+                defer { print("child cancelled") }
+                sleep(1000) await
+            }
+        }
+    } as parent
 
-sleep(1)
-parent | cancel
-parent | await
+    sleep(1) await
+    parent cancel
+    parent await
+}

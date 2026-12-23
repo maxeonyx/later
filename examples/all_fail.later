@@ -1,27 +1,31 @@
 # All with failure: one fails, others cancelled and cleaned up
 
-let log = mut []
+let mut log = []
 
-let tasks = [
-    spawn {
-        defer { log = [...log, "cleanup: task 1"] }
-        sleep(100)
-        "ok"
-    },
-    spawn {
-        send error with "task 2 failed"
-    },
-    spawn {
-        defer { log = [...log, "cleanup: task 3"] }
-        sleep(100)
-        "ok"
-    },
-]
+(
+    with error(e) {
+        log = ["error: {e}", ...log]
+    }
 
-handle {
-    tasks | all | await
-} error e {
-    log = ["error: " + e, ...log]
-}
+    nursery {
+        let tasks = [
+            spawn {
+                defer { log = [...log, "cleanup: task 1"] }
+                sleep(100) await
+                "ok"
+            },
+            spawn {
+                throw("task 2 failed")
+            },
+            spawn {
+                defer { log = [...log, "cleanup: task 3"] }
+                sleep(100) await
+                "ok"
+            },
+        ]
 
-log | join("\n")
+        tasks all await
+    }
+)
+
+log join("\n")

@@ -1,5 +1,5 @@
-# Pipe has low precedence
+# Postfix application goes left to right like everything else
 fn add5(x) x + 5
 
-# 10 | add5 binds tighter than arithmetic
-10 | add5
+# (5 * 2) add5 = 15, not 5 * (2 add5) = 35
+5 * 2 add5

@@ -1,13 +1,10 @@
 # Defer runs even on error
-let error = symbol()
-
 fn example() {
     defer { print("deferred") }
-    send error with "boom"
+    throw("boom")
 }
 
-handle {
-    example()
-} error e {
+with error(e) {
     print("error: {e}")
 }
+example()
