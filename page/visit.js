@@ -3,6 +3,7 @@ export class Visit {
   /** `null` until it's over. */
   end = null
   stopped = false
+  #turning = false
   #run
   #hear
 
@@ -16,8 +17,8 @@ export class Visit {
   tick(dt) {
     this.house.tick(dt)
     if (this.end) return
-    this.#run.turn()
-    this.#listen()
+    if (this.#turning) this.#run.turn()
+    if (this.#turning || this.house.answered) this.#listen()
   }
 
   /** Asking twice is the same as asking once. That's up to the program: it's really asked. */
@@ -37,13 +38,14 @@ export class Visit {
   #listen() {
     for (;;) {
       for (const { id, why } of this.house.answers()) why ? this.#run.failed(id, why) : this.#run.done(id)
-      const { events, end } = this.#run.go()
+      const { events, end, turning } = this.#run.go()
       for (const event of events) {
         if (event.is === 'say') this.house.tell(event)
         else if (event.is === 'forget') this.house.forget(event.id)
         else this.#hear(event)
       }
       this.end = end
+      this.#turning = turning
       if (events.length === 0) return
     }
   }

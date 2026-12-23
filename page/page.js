@@ -1,41 +1,198 @@
 import { interpreter } from './interpreter.js'
 import { House } from './house.js'
 import { Visit } from './visit.js'
+import { moments, ticks } from './moments.js'
 import { Lit } from './text.js'
+import { strikes } from './strike.js'
 import { picture, names } from './picture.js'
+import { hill } from './hill.js'
+import { sound } from './sound.js'
 
 const $ = id => document.getElementById(id)
-const bytes = Uint8Array.from(atob($('wasm').textContent), letter => letter.charCodeAt(0))
-const read = await interpreter(bytes)
+const read = await interpreter(Uint8Array.from(atob($('wasm').textContent), letter => letter.charCodeAt(0)))
+const root = document.documentElement
+const noise = sound()
 
+// The program
+
+const KITCHEN = $('kitchen-later').textContent
 const text = $('text')
 const lit = new Lit($('lit'))
-const house = new House()
-/** The program in the house, while there is one. */
-let visit = null
+/** What the text says now. */
+let program
 
-function write(program) {
-  text.value = program
-  lit.set(program)
+function write(words) {
+  if (text.value !== words) text.value = words
+  program = read(words)
+  lit.set(words)
+  lit.blame(program.faults)
+  $('strikes').replaceChildren(...strikes(words).map(({ at, column, length, struck, text }) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.setAttribute('aria-pressed', struck)
+    button.setAttribute('aria-label', `Strike out line ${at + 1}`)
+    button.style.cssText = `--line: ${at}; --column: ${column}; --length: ${length}`
+    button.addEventListener('click', () => {
+      leave()
+      write(text)
+      noise.click(false)
+    })
+    return button
+  }))
+  tell(program.faults[0]?.message)
+  $('anyway').hidden = !program.reads || program.faults.length === 0
+  $('back').hidden = words === KITCHEN
+  root.toggleAttribute('data-not-later', false)
 }
-write($('kitchen-later').textContent)
-text.addEventListener('input', () => lit.set(text.value))
 
-const lever = $('switch')
-const flick = on => lever.setAttribute('aria-checked', on)
-lever.addEventListener('click', () => {
-  if (visit) {
-    visit.stop()
-    flick(false)
-    return
-  }
-  const program = read(text.value)
-  if (!program.reads || program.faults.length > 0) return
-  lit.clear()
-  visit = new Visit(program, house, event => lit.hear(event))
-  flick(true)
+function tell(message) {
+  $('note').hidden = !message
+  $('wrong').replaceChildren(...(message ?? '').split('`').map((part, at) => {
+    if (at % 2 === 0) return part
+    const code = document.createElement('code')
+    code.textContent = part
+    return code
+  }))
+}
+
+text.addEventListener('input', () => {
+  leave()
+  write(text.value)
+})
+$('back').addEventListener('click', () => {
+  leave()
+  write(KITCHEN)
 })
 
+// The kitchen
+
+let house = new House()
+/** The program in the house, while there is one. */
+let visit = null
+/** When to stop it, if this is a moment from the hill. */
+let stopAt = null
+const seen = { stops: 0, held: false, hills: new Set() }
+
+const lever = $('switch')
+function flick(on) {
+  if (lever.getAttribute('aria-checked') === String(on)) return
+  lever.setAttribute('aria-checked', on)
+  noise.click(on)
+}
+/** It rocks, and comes back. */
+function refuse() {
+  noise.click(true)
+  lever.classList.remove('refused')
+  void lever.offsetWidth
+  lever.classList.add('refused')
+}
+
+function begin() {
+  lit.clear()
+  stopAt = null
+  visit = new Visit(program, house, event => lit.hear(event))
+  flick(true)
+}
+
+function stop() {
+  visit.stop()
+  flick(false)
+}
+
+/** The program's gone, and whatever it left is as it left it. */
+function leave() {
+  if (visit) visit.kill()
+  visit = null
+  lit.clear()
+  flick(false)
+}
+
+lever.addEventListener('click', () => {
+  noise.wake()
+  if (visit && out < 0.5) {
+    if (visit.stopped) refuse()
+    stop()
+  } else if (house.power === 0) {
+    refuse()
+    hint = { name: 'fuse', until: clock + 2.4 }
+  } else if (program.faults.length > 0 && !root.hasAttribute('data-not-later')) {
+    refuse()
+    if (program.reads) goOut()
+  } else if (goingOut) {
+    house = new House()
+    goingOut = false
+    begin()
+  } else {
+    begin()
+  }
+})
+$('anyway').addEventListener('click', () => {
+  noise.wake()
+  root.toggleAttribute('data-not-later', true)
+  if (goingOut) {
+    house = new House()
+    goingOut = false
+  }
+  begin()
+})
+document.addEventListener('keydown', event => {
+  if (event.key !== ' ' || event.target.closest?.('textarea, button')) return
+  event.preventDefault()
+  if (!event.repeat) lever.click()
+})
+
+// The hill
+
+/** One house for each moment, once they've been built. */
+let others = []
+let began = 0
+/** Which of them is this one. */
+let mine = 0
+/** Where the camera's going, and how far out it is. */
+let goingOut = false
+let out = 0
+
+function goOut() {
+  if (visit) leave()
+  others = moments(program)
+  const stopped = house.stoppedAt ?? 0
+  mine = others.reduce((near, one, at) => Math.abs(one.at - stopped) < Math.abs(others[near].at - stopped) ? at : near, 0)
+  others.forEach((one, at) => { one.wait = at / others.length * 0.7 })
+  began = clock + 2
+  goingOut = true
+  seen.hills.add(text.value)
+  $('away').hidden = false
+}
+
+/** Goes into one of the houses, a little before it's stopped. */
+function goIn(at) {
+  const run = others[at]
+  mine = at
+  house = new House()
+  lit.clear()
+  root.toggleAttribute('data-not-later', program.faults.length > 0)
+  visit = new Visit(program, house, event => lit.hear(event))
+  while (!visit.end && house.now < run.at - 1.6) visit.tick(1 / 60)
+  house.answers()
+  flick(true)
+  stopAt = run.at
+  goingOut = false
+}
+
+$('away').addEventListener('click', () => {
+  noise.wake()
+  if (goingOut) goingOut = false
+  else goOut()
+})
+$('mute').addEventListener('click', () => {
+  noise.wake()
+  noise.muted = !noise.muted
+  $('mute').setAttribute('aria-pressed', noise.muted)
+})
+
+// Hands
+
+const stage = $('stage')
 const image = async name => {
   const element = new Image()
   element.src = IMAGES[name]
@@ -43,23 +200,37 @@ const image = async name => {
   return createImageBitmap(element, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
 }
 const images = Object.fromEntries(await Promise.all(names.map(async name => [name, await image(name)])))
-const stage = $('kitchen')
-const { draw, places } = await picture(stage, images)
+const { draw, places } = await picture($('kitchen'), images)
+const hillside = hill($('hill'))
 
-/** What's under a finger, if it's something a hand can move. */
-function under({ clientX, clientY }) {
-  const box = stage.getBoundingClientRect()
-  const shape = box.width / box.height / (10 / 9)
-  const x = 0.5 + ((clientX - box.left) / box.width - 0.5) * Math.min(1, shape)
-  const y = 0.5 + ((clientY - box.top) / box.height - 0.5) * Math.min(1, 1 / shape)
-  return ['tap', 'ring', 'fridge', 'fuse'].find(name => {
+/** From the stage to the picture, which loses its edges when the stage is another shape. */
+function crop() {
+  const shape = stage.clientWidth / stage.clientHeight / (10 / 9)
+  return [Math.min(1, shape), Math.min(1, 1 / shape)]
+}
+function under(x, y) {
+  const [wide, high] = crop()
+  const px = 0.5 + (x - 0.5) * wide, py = 0.5 + (y - 0.5) * high
+  // A thumb is wider than a tap.
+  const thumb = 22 / stage.clientWidth * wide
+  return ['tap', 'ring', 'fuse', 'fridge'].find(name => {
     const [x0, y0, x1, y1] = places[name]
-    return x > x0 && x < x1 && y > y0 && y < y1
+    return px > x0 - thumb && px < x1 + thumb && py > y0 - thumb && py < y1 + thumb
   })
 }
+
 const hands = new Map()
 stage.addEventListener('pointerdown', event => {
-  const name = under(event)
+  if (event.target.closest('button')) return
+  noise.wake()
+  const box = stage.getBoundingClientRect()
+  const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height
+  if (out > 0.5) {
+    const at = goingOut ? hillside.at(x, y, others.length) : -1
+    if (at >= 0) goIn(at)
+    return
+  }
+  const name = under(x, y)
   if (!name) return
   stage.setPointerCapture(event.pointerId)
   hands.set(event.pointerId, { name, since: event.timeStamp })
@@ -71,35 +242,101 @@ for (const kind of ['pointerup', 'pointercancel']) {
     if (!hand) return
     hands.delete(event.pointerId)
     house.held.delete(hand.name)
-    if (kind === 'pointerup' && event.timeStamp - hand.since < 300) {
-      house.turn(hand.name)
-      if (house.power === 0 && visit) {
-        visit.kill()
-        lit.clear()
-      }
+    if (kind === 'pointercancel') return
+    if (event.timeStamp - hand.since > 300) {
+      seen.held = true
+      return
     }
+    house.turn(hand.name)
+    if (hand.name !== 'fuse') return
+    noise.click(house.power === 1)
+    if (house.power === 0 && visit) leave()
   })
 }
 
+// Time
+
+/** Where to look, for someone who might want to know. */
+let hint = null
+let clock = 0
 let last
-function frame(time) {
-  const passed = Math.min(0.05, (time - (last ?? time)) / 1000)
-  last = time
-  if (visit) {
-    visit.tick(passed)
-    if (visit.end) {
-      visit = null
-      flick(false)
-    }
-  } else {
-    house.tick(passed)
+
+function live(dt) {
+  if (!visit) {
+    house.tick(dt)
+    return
   }
-  const match = house.matches.values().next().value ?? null
-  document.documentElement.style.setProperty('--light', (house.light.glow * house.power).toFixed(3))
-  draw({
-    light: house.light.glow, fridge: house.fridge.open, power: house.power, fuse: house.power,
-    tap: house.tap.open, water: house.water, ring: house.ring.flame, soup: house.soup, match, milk: house.milk, now: time / 1000,
-  })
+  if (stopAt !== null && house.now >= stopAt && !visit.stopped) stop()
+  try {
+    visit.tick(dt)
+  } catch (error) {
+    // The interpreter's broken. The house isn't, and it stays as it was left.
+    console.error(error)
+    visit = null
+    tell(`The interpreter broke: ${error.message}`)
+  }
+  if (!visit?.end) return
+  const { end, stopped } = visit
+  const fromTheHill = stopAt !== null
+  visit = null
+  flick(false)
+  if (end.how === 'failed') {
+    tell(end.message)
+    lit.blame([end])
+  } else if (stopped && !fromTheHill) {
+    seen.stops++
+    if (!seen.hills.has(text.value)) setTimeout(() => { if (!visit && !goingOut) goOut() }, 1300)
+  }
+}
+
+const ease = t => t * t * (3 - 2 * t)
+
+function frame(time) {
+  const dt = Math.min(0.05, (time - (last ?? time)) / 1000)
+  last = time
+  const before = clock
+  clock += dt
+
+  if (visit && !visit.stopped) house.stoppedAt = house.now
+  live(dt)
+  out = Math.min(1, Math.max(0, out + (goingOut ? dt / 3 : -dt / 1.4)))
+  if (out > 0) {
+    const SPEED = 3.5
+    for (const [at, one] of others.entries()) {
+      const from = Math.max(0, (before - began - one.wait) * SPEED), to = Math.max(0, (clock - began - one.wait) * SPEED)
+      const lamp = one.house.light.glow
+      for (let i = ticks(from, to); i > 0; i--) one.tick()
+      if (lamp > 0 && one.house.light.glow === 0) noise.out(hillside.spot(at, others.length)[0] * 2 - 1)
+    }
+  }
+  noise.hear(house, { now: clock, dt, hill: ease(out) })
+
+  root.style.setProperty('--light', (house.light.glow * house.power * (1 - ease(out))).toFixed(3))
+  $('hill').hidden = out === 0
+  $('kitchen').style.opacity = 1 - Math.min(1, out / 0.12)
+  if (out < 0.12) {
+    draw({
+      light: house.light.glow, fridge: house.fridge.open, power: house.power, fuse: house.power, tap: house.tap.open,
+      water: house.water, ring: house.ring.flame, soup: house.soup, match: house.matches.values().next().value ?? null, milk: house.milk, now: clock,
+    })
+  }
+  if (out > 0) hillside.draw({ houses: others.map(one => one.house.shows()), mine, out: ease(out), now: clock })
+
+  point()
+  $('printed').textContent = house.printed.slice(-4).join('\n')
   requestAnimationFrame(frame)
 }
+
+/** Breathes on whatever's worth touching next. */
+function point() {
+  const now = hint && clock < hint.until ? hint.name : seen.stops > 1 && !seen.held && house.tap.open === 1 && out === 0 ? 'tap' : null
+  $('hint').hidden = !now
+  if (!now) return
+  const [x0, y0, x1, y1] = places[now]
+  const [wide, high] = crop()
+  $('hint').style.left = `${(((x0 + x1) / 2 - 0.5) / wide + 0.5) * 100}%`
+  $('hint').style.top = `${(((y0 + y1) / 2 - 0.5) / high + 0.5) * 100}%`
+}
+
+write(KITCHEN)
 requestAnimationFrame(frame)

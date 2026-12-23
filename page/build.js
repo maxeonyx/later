@@ -10,9 +10,17 @@ const text = path => readFileSync(path, 'utf8')
 const base64 = path => readFileSync(path).toString('base64')
 const { names } = await import('./picture.js')
 
+/** A module as one statement. Only what it exports gets out, so two can use the same name inside. */
+function closed(name) {
+  const source = text(`page/${name}.js`)
+  const given = [...source.matchAll(/^export (?:async )?(?:const|function|class) (\w+)/gm)].map(([, name]) => name).join(', ')
+  return `const { ${given} } = (() => {\n${opened(source)}\nreturn { ${given} }\n})()`
+}
+const opened = source => source.replace(/^import .*\n|^export /gm, '')
+
 const parts = {
   STYLE: text('page/page.css'),
-  SCRIPT: ['interpreter', 'house', 'visit', 'text', 'kitchen/layout', 'picture', 'page'].map(name => text(`page/${name}.js`).replace(/^import .*\n|^export /gm, '')).join('\n'),
+  SCRIPT: [...['interpreter', 'house', 'visit', 'moments', 'text', 'kitchen/layout', 'picture', 'hill', 'sound'].map(closed), opened(text('page/page.js'))].join('\n'),
   IMAGES: JSON.stringify(Object.fromEntries(names.map(name => [name, `data:image/webp;base64,${base64(`page/kitchen/${name}.webp`)}`]))),
   KITCHEN: text('page/kitchen.later'),
   WASM: base64(`target/${target}/release/later.wasm`),

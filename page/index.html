@@ -10,12 +10,35 @@
 <style>{{STYLE}}</style>
 
 <main>
-  <div id="stage"><canvas id="kitchen"></canvas></div>
-  <div id="program">
-    <pre id="lit" aria-hidden="true"></pre>
-    <textarea id="text" aria-label="The program" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>
+  <div id="stage">
+    <canvas id="hill" hidden></canvas>
+    <canvas id="kitchen"></canvas>
+    <div id="hint" hidden></div>
+    <button id="away" type="button" aria-label="Every moment you could have stopped it" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19 12 11l9 8" /><path class="houses" d="M11 9.5h2v2h-2zM6 14h2v2H6zM16 14h2v2h-2z" /></svg></button>
+    <button id="mute" type="button" aria-pressed="false" aria-label="Quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path class="waves" d="M15 9.2a4 4 0 0 1 0 5.6M17.4 6.8a7.4 7.4 0 0 1 0 10.4" /></svg></button>
+    <output id="printed"></output>
   </div>
-  <button id="switch" type="button" role="switch" aria-checked="false" aria-label="The switch"><span class="rocker"></span></button>
+
+  <div id="program">
+    <div id="page">
+      <pre id="lit" aria-hidden="true"></pre>
+      <textarea id="text" aria-label="The program" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>
+      <div id="strikes"></div>
+    </div>
+    <a href="https://github.com/maxeonyx/later">github.com/maxeonyx/later</a>
+  </div>
+
+  <div id="side">
+    <div id="note" role="status" hidden>
+      <p id="wrong"></p>
+      <button id="anyway" type="button">Run it anyway</button>
+      <button id="back" type="button">Put it back</button>
+    </div>
+    <button id="switch" type="button" role="switch" aria-checked="false" aria-label="The switch">
+      <span class="rocker"></span>
+      <span class="make">later</span>
+    </button>
+  </div>
 </main>
 
 <script type="text/plain" id="wasm">{{WASM}}</script>

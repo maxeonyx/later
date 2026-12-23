@@ -60,6 +60,14 @@ export class Lit {
     }
   }
 
+  /** Marks what's wrong. */
+  blame(faults) {
+    for (const { element } of this.#tokens) element?.removeAttribute('data-wrong')
+    for (const { start, end } of faults) {
+      for (const { element } of this.#between(start, end)) element.dataset.wrong = ''
+    }
+  }
+
   clear() {
     this.#at.clear()
     this.#show(this.#tokens, '')

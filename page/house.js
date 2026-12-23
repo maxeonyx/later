@@ -59,6 +59,11 @@ export class House {
     this.#asked.delete(id)
   }
 
+  /** Is there anything in `answers`? */
+  get answered() {
+    return this.#answers.length > 0
+  }
+
   /** What's been done since last time. */
   answers() {
     return this.#answers.splice(0)
