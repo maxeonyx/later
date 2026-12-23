@@ -28,8 +28,15 @@ pub struct Statement {
 
 #[derive(Debug)]
 pub enum Does {
-    Let { name: Name, mutable: bool, value: Rc<Expr> },
-    Set { name: Name, value: Rc<Expr> },
+    Let {
+        name: Name,
+        mutable: bool,
+        value: Rc<Expr>,
+    },
+    Set {
+        name: Name,
+        value: Rc<Expr>,
+    },
     /// Neighbours, which can all see each other.
     Fns(Rc<Vec<Rc<Function>>>),
     Defer(Rc<Block>),
@@ -84,11 +91,18 @@ pub enum Kind {
     Function(Rc<Function>),
     /// `( .. )`
     Group(Rc<Block>),
-    If { cond: Rc<Expr>, then: Rc<Block>, otherwise: Option<Rc<Block>> },
+    If {
+        cond: Rc<Expr>,
+        then: Rc<Block>,
+        otherwise: Option<Rc<Block>>,
+    },
     Loop(Rc<Block>),
     Nursery(Rc<Block>),
     /// It's `sure` when its nursery can't have shut.
-    Spawn { body: Rc<Block>, sure: bool },
+    Spawn {
+        body: Rc<Block>,
+        sure: bool,
+    },
     Continue,
     /// Work out every part, left to right, and then act on them.
     Act(Act, Vec<Rc<Expr>>),
@@ -97,7 +111,9 @@ pub enum Kind {
 #[derive(Debug)]
 pub enum Act {
     /// The first part is what's called. The next one flows in, if `flows`.
-    Call { flows: bool },
+    Call {
+        flows: bool,
+    },
     Operate(Operator),
     Not,
     Negate,

@@ -59,7 +59,12 @@ enum State {
 }
 
 enum For {
-    World { id: u32, stoppable: bool, gives: Option<&'static str>, span: Span },
+    World {
+        id: u32,
+        stoppable: bool,
+        gives: Option<&'static str>,
+        span: Span,
+    },
     Task(Rc<Handle>, Span),
     Children,
     /// The next turn of a loop, or of a function that calls itself.
@@ -88,7 +93,9 @@ impl Exit {
     /// What went wrong and wasn't touched is thrown when it leaves a nursery, or a `with error(e)`.
     fn thrown(self) -> Exit {
         match self {
-            Exit::End(Value::Err(failure)) | Exit::Broke(Value::Err(failure)) | Exit::Returned(Value::Err(failure)) => Exit::Failed(failure),
+            Exit::End(Value::Err(failure)) | Exit::Broke(Value::Err(failure)) | Exit::Returned(Value::Err(failure)) => {
+                Exit::Failed(failure)
+            }
             exit => exit,
         }
     }
@@ -120,17 +127,49 @@ impl Children {
 }
 
 enum Frame {
-    Block { block: Rc<Block>, next: usize, here: Here, undo: Vec<Undo>, children: Option<Children>, leaving: Option<Exit> },
+    Block {
+        block: Rc<Block>,
+        next: usize,
+        here: Here,
+        undo: Vec<Undo>,
+        children: Option<Children>,
+        leaving: Option<Exit>,
+    },
     /// A `defer` or a `with cancel()`, while `kept` waits its turn. A stop from outside can't get in here.
-    Tidying { kept: Exit },
+    Tidying {
+        kept: Exit,
+    },
     /// A `with error(e)`.
-    Handling { first: Rc<Failure> },
-    Call { function: Rc<Function>, span: Span },
-    Loop { body: Rc<Block>, here: Here },
-    If { then: Rc<Block>, otherwise: Option<Rc<Block>>, here: Here, span: Span },
-    Act { expr: Rc<Expr>, got: Vec<Value>, here: Here },
+    Handling {
+        first: Rc<Failure>,
+    },
+    Call {
+        function: Rc<Function>,
+        span: Span,
+    },
+    Loop {
+        body: Rc<Block>,
+        here: Here,
+    },
+    If {
+        then: Rc<Block>,
+        otherwise: Option<Rc<Block>>,
+        here: Here,
+        span: Span,
+    },
+    Act {
+        expr: Rc<Expr>,
+        got: Vec<Value>,
+        here: Here,
+    },
     /// `all` or `race`, and what each child came back with.
-    Together { children: Children, first: usize, results: Vec<Option<Value>>, race: Option<Race>, span: Span },
+    Together {
+        children: Children,
+        first: usize,
+        results: Vec<Option<Value>>,
+        race: Option<Race>,
+        span: Span,
+    },
 }
 
 /// The tasks in a race. The first to finish stops the rest.
@@ -188,7 +227,8 @@ impl Machine {
         let mut stuck = false;
         for task in self.tasks.values_mut() {
             if let State::Waiting(For::Task(_, span)) = task.state {
-                task.state = ready(Next::Give(Value::Err(failure(task, span, "Everyone here is waiting for each other."))));
+                task.state =
+                    ready(Next::Give(Value::Err(failure(task, span, "Everyone here is waiting for each other."))));
                 stuck = true;
             }
         }
@@ -246,7 +286,11 @@ impl Machine {
             for frame in frames.iter().rev() {
                 match frame {
                     Frame::Tidying { .. } => return false,
-                    Frame::Block { children: Some(children), .. } | Frame::Together { children, .. } if children.stopped => return true,
+                    Frame::Block { children: Some(children), .. } | Frame::Together { children, .. }
+                        if children.stopped =>
+                    {
+                        return true;
+                    }
                     _ => {}
                 }
             }
@@ -263,14 +307,19 @@ impl Machine {
 
     /// A stop lands on everyone it reaches who is somewhere a stop can land.
     fn spread(&mut self) {
-        let caught: Vec<usize> = self.tasks.iter().filter(|(_, task)| {
-            let stoppable = match &task.state {
-                State::Waiting(For::World { stoppable, .. }) => *stoppable,
-                State::Waiting(For::Task(..) | For::Turn(_)) => true,
-                _ => false,
-            };
-            stoppable && self.stopping(task)
-        }).map(|(id, _)| *id).collect();
+        let caught: Vec<usize> = self
+            .tasks
+            .iter()
+            .filter(|(_, task)| {
+                let stoppable = match &task.state {
+                    State::Waiting(For::World { stoppable, .. }) => *stoppable,
+                    State::Waiting(For::Task(..) | For::Turn(_)) => true,
+                    _ => false,
+                };
+                stoppable && self.stopping(task)
+            })
+            .map(|(id, _)| *id)
+            .collect();
         for id in caught {
             let task = self.tasks.get_mut(&id).expect("it was found just now");
             if let State::Waiting(For::World { id, .. }) = task.state {
@@ -348,7 +397,10 @@ impl Machine {
             Kind::Text(value) => give(Value::Text(value.clone())),
             Kind::Word(name) => give(Value::Word(name.clone())),
             Kind::Thing(name) => {
-                let kind = words::THINGS.iter().find(|thing| ***thing == **name).expect("the reader only finds things that are there");
+                let kind = words::THINGS
+                    .iter()
+                    .find(|thing| ***thing == **name)
+                    .expect("the reader only finds things that are there");
                 give(Value::Thing(Thing { kind, id: 0 }))
             }
             Kind::Name(name) => match env().get(name) {
@@ -360,11 +412,14 @@ impl Machine {
                 Some(value) => give(value),
                 None => fail(task, expr.span, "Nothing flows into this."),
             },
-            Kind::Function(function) => give(Value::Function(Rc::new(Closure { function: function.clone(), env: env() }))),
+            Kind::Function(function) => {
+                give(Value::Function(Rc::new(Closure { function: function.clone(), env: env() })))
+            }
             Kind::Group(block) => self.enter(task, block.clone(), env(), None),
             Kind::Nursery(block) => self.enter(task, block.clone(), env(), Some(Children::default())),
             Kind::If { cond, then, otherwise } => {
-                let frame = Frame::If { then: then.clone(), otherwise: otherwise.clone(), here: here.clone(), span: cond.span };
+                let frame =
+                    Frame::If { then: then.clone(), otherwise: otherwise.clone(), here: here.clone(), span: cond.span };
                 task.frames.push(frame);
                 ready(Next::Work(cond.clone(), here.clone()))
             }
@@ -436,7 +491,13 @@ impl Machine {
                     let block = match value {
                         Value::Bool(true) => Some(then),
                         Value::Bool(false) => otherwise,
-                        other => return fail(task, span, format!("`if` needs true or false, and this is {}.", other.sort())),
+                        other => {
+                            return fail(
+                                task,
+                                span,
+                                format!("`if` needs true or false, and this is {}.", other.sort()),
+                            );
+                        }
                     };
                     match block {
                         Some(block) => self.enter(task, block, here.borrow().clone(), None),
@@ -465,7 +526,9 @@ impl Machine {
                 _ => Exit::Failed(failure),
             })),
             (Some(Frame::Tidying { kept }), _) => ready(Next::Leave(kept)),
-            (Some(Frame::Handling { first }), Exit::Failed(failure)) => ready(Next::Leave(Exit::Failed(first.and(&failure)))),
+            (Some(Frame::Handling { first }), Exit::Failed(failure)) => {
+                ready(Next::Leave(Exit::Failed(first.and(&failure))))
+            }
             (Some(Frame::Call { .. }), Exit::Returned(value)) => ready(Next::Give(value)),
             (Some(Frame::Loop { .. }), Exit::Broke(value)) => ready(Next::Give(value)),
             (Some(Frame::Loop { body, here }), Exit::Continued) => {
@@ -621,7 +684,8 @@ impl Machine {
     }
 
     fn spawn(&mut self, task: &mut Task, body: &Rc<Block>, env: Env<Value>, span: Span) -> State {
-        let nearest = |frames: &[Frame]| frames.iter().rposition(|frame| matches!(frame, Frame::Block { children: Some(_), .. }));
+        let nearest =
+            |frames: &[Frame]| frames.iter().rposition(|frame| matches!(frame, Frame::Block { children: Some(_), .. }));
         let id = self.count;
         let mut found = nearest(&task.frames).map(|depth| (task.handle.id, depth));
         let mut up = task.parent;
@@ -697,7 +761,9 @@ impl Machine {
                 for (value, spread) in got.into_iter().zip(spread) {
                     match value {
                         Value::List(inner) if *spread => items.extend(inner.items.iter().cloned()),
-                        other if *spread => return fail(task, span, format!("`...` needs a list, and this is {}.", other.sort())),
+                        other if *spread => {
+                            return fail(task, span, format!("`...` needs a list, and this is {}.", other.sort()));
+                        }
                         value => items.push(value),
                     }
                 }
@@ -730,7 +796,11 @@ impl Machine {
                 // Once something is being put away, it's put away.
                 Wait::World { word, to, args, span } => {
                     let stoppable = word.leaves != Leaves::Away;
-                    if stoppable && stopping { ready(Next::Leave(Exit::Stopped)) } else { self.say(task, word, *to, args, *span, stoppable) }
+                    if stoppable && stopping {
+                        ready(Next::Leave(Exit::Stopped))
+                    } else {
+                        self.say(task, word, *to, args, *span, stoppable)
+                    }
                 }
                 Wait::All(_) | Wait::Race(_) if stopping => ready(Next::Leave(Exit::Stopped)),
                 Wait::All(list) if list.items.is_empty() => ready(Next::Give(Value::List(list.clone()))),
@@ -753,11 +823,17 @@ impl Machine {
     fn together(&mut self, task: &mut Task, items: &[Value], race: bool, span: Span) -> State {
         let depth = task.frames.len();
         let children = Children { here: items.len(), ..Children::default() };
-        let tasks = || items.iter().filter_map(|item| if let Value::Task(handle) = item { Some(handle.id) } else { None }).collect();
+        let tasks = || {
+            items
+                .iter()
+                .filter_map(|item| if let Value::Task(handle) = item { Some(handle.id) } else { None })
+                .collect()
+        };
         let race = race.then(tasks);
         task.frames.push(Frame::Together { children, first: self.count, results: vec![None; items.len()], race, span });
         for item in items.iter() {
-            let await_it = Rc::new(Expr { span, kind: Kind::Act(Act::Await, vec![Rc::new(Expr { span, kind: Kind::Nil })]) });
+            let await_it =
+                Rc::new(Expr { span, kind: Kind::Act(Act::Await, vec![Rc::new(Expr { span, kind: Kind::Nil })]) });
             let mut child = Task::new(Some((task.handle.id, depth)), self.count, Next::Give(item.clone()));
             child.frames.push(Frame::Act { expr: await_it, got: Vec::new(), here: Here::default() });
             self.tasks.insert(self.count, child);
@@ -766,7 +842,15 @@ impl Machine {
         State::Waiting(For::Children)
     }
 
-    fn say(&mut self, task: &Task, word: &'static Word, to: Option<Thing>, args: &[Value], span: Span, stoppable: bool) -> State {
+    fn say(
+        &mut self,
+        task: &Task,
+        word: &'static Word,
+        to: Option<Thing>,
+        args: &[Value],
+        span: Span,
+        stoppable: bool,
+    ) -> State {
         let restless = |arg: &&Value| word.name == "sleep" && !matches!(arg, Value::Int(0..));
         let said = match args.iter().find(restless) {
             Some(time) => written([time]).and_then(|time| Err(format!("I can't sleep for {time}."))),
@@ -793,7 +877,9 @@ impl Machine {
                 let next = Next::Call(closure.clone(), args, span);
                 if closure.function.goes_round { self.turn_round(task, next) } else { ready(next) }
             }
-            Value::Word(name) if &*name == "throw" && matches!(args[..], [Value::Text(_)]) => fail(task, span, args[0].to_string()),
+            Value::Word(name) if &*name == "throw" && matches!(args[..], [Value::Text(_)]) => {
+                fail(task, span, args[0].to_string())
+            }
             Value::Word(name) if words::BUILT_IN.contains(&&*name) => match built_in(&name, &mut args) {
                 Ok(Built::Value(value)) => ready(Next::Give(value)),
                 Ok(Built::Throw(first)) => ready(Next::Leave(Exit::Failed(first))),
@@ -848,7 +934,9 @@ impl Machine {
     fn make_way(&mut self, task: &mut Task) {
         let finished = |frame: &&Frame| match frame {
             Frame::Block { block, next, undo, children: None, .. } => {
-                *next == block.statements.len() && undo.is_empty() && matches!(block.statements[*next - 1].does, Does::Expr(_))
+                *next == block.statements.len()
+                    && undo.is_empty()
+                    && matches!(block.statements[*next - 1].does, Does::Expr(_))
             }
             _ => false,
         };
@@ -873,7 +961,8 @@ impl Machine {
             return fail(task, span, format!("{name} needs {} in the brackets, not {}.", params.len(), args.len()));
         }
         // Anything else here is only as deep as the program's text, so whatever this put off can still be done.
-        let again = |frame: &Frame| matches!(frame, Frame::Call { function, .. } if Rc::ptr_eq(function, &closure.function));
+        let again =
+            |frame: &Frame| matches!(frame, Frame::Call { function, .. } if Rc::ptr_eq(function, &closure.function));
         if task.frames.len() > DEEPEST && task.frames.iter().any(again) {
             return fail(task, span, "This goes too deep.");
         }
@@ -917,7 +1006,9 @@ fn outside(frames: &[Frame], span: Span) -> Span {
 fn after(task: &Task, span: Span, end: &End) -> State {
     ready(Next::Give(match end {
         End::Done(value) => value.clone(),
-        End::Stopped => Value::Missing(failure(task, span, "This child was stopped, so there's nothing for it to give.")),
+        End::Stopped => {
+            Value::Missing(failure(task, span, "This child was stopped, so there's nothing for it to give."))
+        }
         End::Failed(failure) => Value::Err(failure.clone()),
     }))
 }
@@ -969,7 +1060,9 @@ fn operate(operator: Operator, left: &Value, right: &Value) -> Result<Value, Str
         (Equal, left, right) => return Ok(Value::Bool(left.same(right))),
         (Unequal, left, right) => return Ok(Value::Bool(!left.same(right))),
         (Add, Value::Text(_), Value::Text(_)) => return written([left, right]).map(|text| Value::Text(text.into())),
-        (Add, Value::Text(_), _) | (Add, _, Value::Text(_)) => return Err("Only text adds to text. A number goes inside it, like `\"{5} cups\"`.".into()),
+        (Add, Value::Text(_), _) | (Add, _, Value::Text(_)) => {
+            return Err("Only text adds to text. A number goes inside it, like `\"{5} cups\"`.".into());
+        }
         (_, Value::Int(left), Value::Int(right)) => match operator {
             Less => return Ok(Value::Bool(left < right)),
             More => return Ok(Value::Bool(left > right)),

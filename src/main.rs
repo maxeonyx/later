@@ -99,8 +99,12 @@ fn every_moment(program: &later::Program) -> Result<(), String> {
         return Err(trouble.join("\n"));
     }
     match (whole.end, whole.moments) {
-        (None, tried) => println!("Stopped at the first {tried} moments it could be, and nothing was left out. There are more."),
-        (Some(_), tried) => println!("Stopped at every moment it could be ({tried}), and left to finish, and nothing was left out."),
+        (None, tried) => {
+            println!("Stopped at the first {tried} moments it could be, and nothing was left out. There are more.")
+        }
+        (Some(_), tried) => {
+            println!("Stopped at every moment it could be ({tried}), and left to finish, and nothing was left out.")
+        }
     }
     Ok(())
 }

@@ -99,7 +99,8 @@ impl Writer {
         if on_its_own {
             self.line(around.depth, "(");
         }
-        let mut handlers = [format!("with cancel() {{ {name} {early} }}"), format!("with error(e) {{ {name} {early}; throw(e) }}")];
+        let mut handlers =
+            [format!("with cancel() {{ {name} {early} }}"), format!("with error(e) {{ {name} {early}; throw(e) }}")];
         if self.dice.chance(50) {
             handlers.reverse();
         }
@@ -124,7 +125,16 @@ impl Writer {
         match self.dice.below(37) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
-                self.line(depth, if thing == "light" { "light on" } else if thing == "tap" { "tap open" } else { "fridge open" });
+                self.line(
+                    depth,
+                    if thing == "light" {
+                        "light on"
+                    } else if thing == "tap" {
+                        "tap open"
+                    } else {
+                        "fridge open"
+                    },
+                );
                 if self.dice.chance(75) {
                     self.line(depth, &format!("defer {{ {} }}", away(thing)));
                 } else {
@@ -357,7 +367,12 @@ fn make_up(seed: u64) -> (String, Vec<usize>) {
         let takes = writer.dice.chance(40);
         writer.line(0, &format!("fn {name}({}) {{", if takes { "flame" } else { "" }));
         if takes {
-            let first = ["defer { flame blow-out }", "ring light(flame)\n  defer { ring off await }", "flame blow-out", "sleep(1) await"];
+            let first = [
+                "defer { flame blow-out }",
+                "ring light(flame)\n  defer { ring off await }",
+                "flame blow-out",
+                "sleep(1) await",
+            ];
             let which = writer.dice.below(first.len());
             writer.line(1, first[which]);
         }
@@ -393,10 +408,13 @@ fn every_way(text: &str, also: Option<usize>, runs: &mut usize) -> Option<String
             ran.world.out.keys().filter(|thing| !ran.world.broken.contains(thing)).map(|(kind, _)| *kind).collect();
         let late: Vec<&str> = ran.world.late.iter().map(|at| &*ran.world.heard[*at].1).collect();
         // Only three people ever call, so tidying that waits for a fourth is still waiting.
-        let waiting = ran.quiet && ran.end.is_none() && ran.world.heard.iter().filter(|(_, said)| said == "socket accept").count() > 3;
+        let waiting = ran.quiet
+            && ran.end.is_none()
+            && ran.world.heard.iter().filter(|(_, said)| said == "socket accept").count() > 3;
         let bad = !late.is_empty() || !waiting && (!forgotten.is_empty() || ran.end.is_none());
         let ended = if ran.end.is_some() { "ended" } else { "never ended" };
-        let trouble = bad.then(|| format!("{text}\n{meddling:?} left {forgotten:?}, said {late:?} too late, and it {ended}"));
+        let trouble =
+            bad.then(|| format!("{text}\n{meddling:?} left {forgotten:?}, said {late:?} too late, and it {ended}"));
         (ran.moments, ran.world.heard.len(), trouble)
     };
     let (moments, _, trouble) = left(&Meddling::default());
@@ -406,7 +424,8 @@ fn every_way(text: &str, also: Option<usize>, runs: &mut usize) -> Option<String
     for stop in (0..=moments).map(Some).chain([None]) {
         for broken in 0.. {
             // Going wrong early can mean more is said later, so this goes on for as long as there are words.
-            let meddling = Meddling { stops: stop.into_iter().collect(), breaks: also.into_iter().chain([broken]).collect() };
+            let meddling =
+                Meddling { stops: stop.into_iter().collect(), breaks: also.into_iter().chain([broken]).collect() };
             let (_, words, trouble) = left(&meddling);
             if trouble.is_some() {
                 return trouble;
@@ -431,11 +450,13 @@ fn what_starts_leaves_nothing_out_and_what_is_refused_would_have() {
     for seed in from..from + number("PROGRAMS", 2000) {
         let (text, knobs) = make_up(seed);
         let texts: Vec<String> = settings(&knobs).iter().map(|setting| with(setting, &text)).collect();
-        let program = later::read(&texts[0]).unwrap_or_else(|faults| panic!("{}\n{}", texts[0], faults[0].show(&texts[0])));
+        let program =
+            later::read(&texts[0]).unwrap_or_else(|faults| panic!("{}\n{}", texts[0], faults[0].show(&texts[0])));
         let faults = later::check(&program).err().unwrap_or_default();
         let mut witness = texts.iter().find_map(|text| every_way(text, None, &mut runs));
         // A second thing can go wrong while the first is being tidied up.
-        let mut again = || texts.iter().find_map(|text| (0..30).find_map(|also| every_way(text, Some(also), &mut runs)));
+        let mut again =
+            || texts.iter().find_map(|text| (0..30).find_map(|also| every_way(text, Some(also), &mut runs)));
         if witness.is_none() && (!faults.is_empty() || seed % 10 == 0) {
             witness = again();
         }

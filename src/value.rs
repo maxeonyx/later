@@ -111,7 +111,8 @@ impl Value {
             (Value::Text(one), Value::Text(other)) => one == other,
             (Value::Thing(one), Value::Thing(other)) => one == other,
             (Value::List(one), Value::List(other)) => {
-                one.items.len() == other.items.len() && one.items.iter().zip(&other.items).all(|(one, other)| one.same(other))
+                one.items.len() == other.items.len()
+                    && one.items.iter().zip(&other.items).all(|(one, other)| one.same(other))
             }
             _ => false,
         }
@@ -190,7 +191,9 @@ impl Display for Value {
                 }
                 write!(out, "]")
             }
-            Value::Failure(failure) | Value::Err(failure) | Value::Missing(failure) => write!(out, "{}", failure.message),
+            Value::Failure(failure) | Value::Err(failure) | Value::Missing(failure) => {
+                write!(out, "{}", failure.message)
+            }
             Value::Thing(thing) => write!(out, "{}", thing.kind),
             other => write!(out, "<{}>", other.sort()),
         }

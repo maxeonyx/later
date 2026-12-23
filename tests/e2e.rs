@@ -31,38 +31,20 @@ fn run_later_file(filename: &str) -> (i32, String, String) {
 fn expect_output(filename: &str, expected: &str) {
     let (exit_code, stdout, stderr) = run_later_file(filename);
 
-    assert_eq!(
-        exit_code, 0,
-        "Program {} failed with exit code {}.\nstderr: {}",
-        filename, exit_code, stderr
-    );
+    assert_eq!(exit_code, 0, "Program {filename} failed with exit code {exit_code}.\nstderr: {stderr}");
 
-    assert_eq!(
-        stdout.trim(),
-        expected.trim(),
-        "Output mismatch for {}.\nExpected: {}\nGot: {}",
-        filename,
-        expected,
-        stdout
-    );
+    assert_eq!(stdout.trim(), expected.trim(), "Output mismatch for {filename}.\nExpected: {expected}\nGot: {stdout}");
 }
 
 /// Run a .later file and expect it to fail with error message containing the given string
 fn expect_error(filename: &str, expected_error: &str) {
     let (exit_code, _stdout, stderr) = run_later_file(filename);
 
-    assert_ne!(
-        exit_code, 0,
-        "Program {} should have failed but succeeded",
-        filename
-    );
+    assert_ne!(exit_code, 0, "Program {filename} should have failed but succeeded");
 
     assert!(
         stderr.contains(expected_error),
-        "Error message for {} should contain '{}'.\nGot: {}",
-        filename,
-        expected_error,
-        stderr
+        "Error message for {filename} should contain '{expected_error}'.\nGot: {stderr}"
     );
 }
 
@@ -105,7 +87,9 @@ fn nothing_is_left_out_whenever_an_example_stops() {
 /// A function that comes back round by way of a value gets as deep as it can, holding something at each step.
 #[test]
 fn what_was_put_off_at_the_deepest_is_still_done() {
-    let program = later::read("let down = { as me; let file = open(\"x\"); defer { file close }; me me; nil }\ndown down").expect("it reads");
+    let program =
+        later::read("let down = { as me; let file = open(\"x\"); defer { file close }; me me; nil }\ndown down")
+            .expect("it reads");
     assert_eq!(later::check(&program), Ok(()));
     let ran = run(&program, &Meddling::default(), 10);
     assert!(matches!(&ran.end, Some(End::Failed(failure)) if failure.message == "This goes too deep."));
@@ -154,25 +138,45 @@ fn a_message_says_what_to_write() {
         ("let a = 2\nprint(a-a)", "A minus sign needs a space on each side.", "let a = 2\nprint(a - a)"),
         ("print([1][0])", "To look inside a list, write `.[0]`.", "print([1].[0])"),
         ("if 1 = 1 { print(1) }", "To see if two things are the same, write `==`.", "if 1 == 1 { print(1) }"),
-        ("for x in [1] { print(x) }", "There's no `for`. A list can go to `each`, and `loop` goes round until a `break`.", "[1] each({ print })"),
+        (
+            "for x in [1] { print(x) }",
+            "There's no `for`. A list can go to `each`, and `loop` goes round until a `break`.",
+            "[1] each({ print })",
+        ),
         ("kettle.fill await", "Use a space here, and not a `.`: `tap open`, not `tap.fill`.", "kettle fill await"),
         ("fill kettle", "The kettle goes first, and then what to do with it, like `tap open`.", "kettle fill await"),
         ("await kettle fill", "`await` goes after what it waits for, like `kettle fill await`.", "kettle fill await"),
         ("kettle boil", "I can't `boil` the kettle. There's `kettle fill`.", "kettle fill await"),
         ("kettle fill", "This takes a moment, and nobody's waiting for it. It needs an `await`.", "kettle fill await"),
-        ("fn more(n) { n = n + 1 }", "`n` can't change. `let mut n = n` makes one that can.", "fn more(n) { let mut n = n; n = n + 1 }"),
+        (
+            "fn more(n) { n = n + 1 }",
+            "`n` can't change. `let mut n = n` makes one that can.",
+            "fn more(n) { let mut n = n; n = n + 1 }",
+        ),
         ("n = 1", "There's no `n` yet. It would need to start as `let mut n`.", "let mut n = 1"),
         ("let match = 1", "`match` already means something, so it can't be a name.", "let the-match = 1"),
-        ("tap open\ndefer { tap close }", "This takes a moment, and nobody's waiting for it. It needs an `await`.", "tap open\ndefer { tap close await }"),
+        (
+            "tap open\ndefer { tap close }",
+            "This takes a moment, and nobody's waiting for it. It needs an `await`.",
+            "tap open\ndefer { tap close await }",
+        ),
         ("light on\nprint(1)", "Nobody ever says `light off`.", "light on\ndefer { light off }\nprint(1)"),
         ("fn _ { 1 }", "`_` is for what you don't want, so a function can't have it for a name.", "fn one { 1 }"),
-        ("print(\"{}\")", "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`.", "print(\"\\{\\}\")"),
+        (
+            "print(\"{}\")",
+            "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`.",
+            "print(\"\\{\\}\")",
+        ),
         (
             "let flame = matchbox strike\nfn light-it() { ring light(flame) }",
             "A function can be kept, or used twice, so it can't hold on to the flame.",
             "let flame = matchbox strike\nfn light-it(flame) { flame blow-out }\nlight-it(flame)",
         ),
-        ("print(1) print(2)", "`print` needs 1, not 2: what's before it on this line flows in too.", "print(1); print(2)"),
+        (
+            "print(1) print(2)",
+            "`print` needs 1, not 2: what's before it on this line flows in too.",
+            "print(1); print(2)",
+        ),
         (
             "let file = open(\"x\")\ndefer { file close }\nfile close",
             "A `defer` deals with `file` at the end, so it can't be dealt with here.",
@@ -489,10 +493,7 @@ fn test_borrow_then_consume() {
 #[ignore = "Waits for borrowing"]
 fn test_borrow_while_borrowed_error() {
     // Can't consume while borrowed
-    expect_error(
-        "borrow_consume_while_borrowed.later",
-        "cannot consume `x` while borrowed",
-    );
+    expect_error("borrow_consume_while_borrowed.later", "cannot consume `x` while borrowed");
 }
 
 // =============================================================================
@@ -569,10 +570,7 @@ fn test_race_combinator() {
 
 #[test]
 fn test_all_one_fails_cancels_others() {
-    expect_output(
-        "all_fail.later",
-        "error: task 2 failed\ncleanup: task 1\ncleanup: task 3",
-    );
+    expect_output("all_fail.later", "error: task 2 failed\ncleanup: task 1\ncleanup: task 3");
 }
 
 // =============================================================================
@@ -581,10 +579,7 @@ fn test_all_one_fails_cancels_others() {
 
 #[test]
 fn test_cleanup_can_fail() {
-    expect_output(
-        "cleanup_fail.later",
-        "cleanup failed: disk error\nresource abandoned",
-    );
+    expect_output("cleanup_fail.later", "cleanup failed: disk error\nresource abandoned");
 }
 
 #[test]
@@ -844,10 +839,7 @@ fn test_linear_in_struct() {
 #[test]
 #[ignore = "Waits for owned values inside objects, lists and a `mut`"]
 fn test_linear_struct_partial_consume_error() {
-    expect_error(
-        "linear_struct_partial.later",
-        "linear value `resources.b` was never consumed",
-    );
+    expect_error("linear_struct_partial.later", "linear value `resources.b` was never consumed");
 }
 
 #[test]
@@ -1076,10 +1068,7 @@ fn test_error_unclosed_brace() {
 
 #[test]
 fn test_error_unclosed_bracket() {
-    expect_error(
-        "error_unclosed_bracket.later",
-        "I need a `]` or a `,` before this. (from line 2)",
-    );
+    expect_error("error_unclosed_bracket.later", "I need a `]` or a `,` before this. (from line 2)");
 }
 
 #[test]
@@ -1305,10 +1294,7 @@ fn test_cancel_effect_catchable() {
 #[test]
 fn test_linear_must_use() {
     // Linear type returned from function must be used
-    expect_error(
-        "linear_must_use.later",
-        "Nobody ever says `transaction commit` or `transaction rollback`",
-    );
+    expect_error("linear_must_use.later", "Nobody ever says `transaction commit` or `transaction rollback`");
 }
 
 #[test]
@@ -1364,10 +1350,7 @@ fn test_child_outlives_parent_error() {
 #[ignore = "many_spawns needs tasks that can change what they share"]
 fn test_concurrent_mutation() {
     // Concurrent tasks cannot mutate shared state (borrow checker)
-    expect_error(
-        "concurrent_mut.later",
-        "cannot mutably borrow while task holds reference",
-    );
+    expect_error("concurrent_mut.later", "cannot mutably borrow while task holds reference");
 }
 
 #[test]
@@ -1457,10 +1440,7 @@ fn test_stage_residual() {
 #[ignore = "Waits for stages"]
 fn test_runtime_value_at_comptime_error() {
     // Can't use runtime value at comptime
-    expect_error(
-        "comptime_runtime.later",
-        "runtime value used in comptime expression",
-    );
+    expect_error("comptime_runtime.later", "runtime value used in comptime expression");
 }
 
 // =============================================================================
@@ -1543,7 +1523,10 @@ fn test_export_object() {
 #[test]
 fn test_serve() {
     // The last connection's gone before the socket is
-    expect_error("serve.later", "1.9s  connection close\n   2.0s  socket shutdown\neveryone was waiting for something that never came");
+    expect_error(
+        "serve.later",
+        "1.9s  connection close\n   2.0s  socket shutdown\neveryone was waiting for something that never came",
+    );
 }
 
 #[test]
@@ -1553,10 +1536,7 @@ fn test_transfer() {
 
 #[test]
 fn test_graceful_shutdown() {
-    expect_output(
-        "graceful_shutdown.later",
-        "shutdown complete\nall resources released",
-    );
+    expect_output("graceful_shutdown.later", "shutdown complete\nall resources released");
 }
 
 #[test]
@@ -1567,10 +1547,7 @@ fn test_retry_with_backoff() {
 #[test]
 #[ignore = "Waits for owned values inside objects, lists and a `mut`"]
 fn test_resource_pool() {
-    expect_output(
-        "resource_pool.later",
-        "acquired\nused\nreleased back to pool",
-    );
+    expect_output("resource_pool.later", "acquired\nused\nreleased back to pool");
 }
 
 #[test]
@@ -1852,20 +1829,14 @@ fn test_linear_panic_cleanup() {
 #[ignore = "Waits for owned values inside objects, lists and a `mut`"]
 fn test_linear_field_partial_move() {
     // Can't move a field out of a struct without consuming the whole struct
-    expect_error(
-        "linear_field_move.later",
-        "cannot move field out of linear value",
-    );
+    expect_error("linear_field_move.later", "cannot move field out of linear value");
 }
 
 #[test]
 #[ignore = "Waits for owned values inside objects, lists and a `mut`"]
 fn test_linear_list_element_move() {
     // Can't move an element out of a linear list
-    expect_error(
-        "linear_list_move.later",
-        "cannot move element out of linear list",
-    );
+    expect_error("linear_list_move.later", "cannot move element out of linear list");
 }
 
 // =============================================================================
@@ -1944,10 +1915,7 @@ fn test_effect_resume_with_value() {
 #[ignore = "Waits for effects"]
 fn test_effect_linear_across_boundary() {
     // Linear values can't escape through effect boundaries
-    expect_error(
-        "effect_linear_escape.later",
-        "linear value cannot escape effect handler",
-    );
+    expect_error("effect_linear_escape.later", "linear value cannot escape effect handler");
 }
 
 // =============================================================================
@@ -2012,10 +1980,7 @@ fn test_shadow_in_same_scope() {
 #[ignore = "fn_return_fn needs a function that keeps what it captured"]
 fn test_closure_outlives_variable() {
     // Closure can't capture variable that goes out of scope
-    expect_error(
-        "closure_escape.later",
-        "captured variable `x` does not live long enough",
-    );
+    expect_error("closure_escape.later", "captured variable `x` does not live long enough");
 }
 
 // =============================================================================
@@ -2026,20 +1991,14 @@ fn test_closure_outlives_variable() {
 #[ignore = "Waits for match"]
 fn test_pattern_exhaustive_check() {
     // Non-exhaustive patterns should error
-    expect_error(
-        "pattern_nonexhaustive.later",
-        "non-exhaustive pattern match",
-    );
+    expect_error("pattern_nonexhaustive.later", "non-exhaustive pattern match");
 }
 
 #[test]
 #[ignore = "Waits for taking things apart by shape"]
 fn test_pattern_duplicate_binding() {
     // Same variable bound twice in pattern
-    expect_error(
-        "pattern_duplicate.later",
-        "variable `x` bound multiple times",
-    );
+    expect_error("pattern_duplicate.later", "variable `x` bound multiple times");
 }
 
 #[test]
@@ -2084,10 +2043,7 @@ fn test_generic_instantiation() {
 #[test]
 #[ignore = "Waits for types"]
 fn test_generic_constraint_violation() {
-    expect_error(
-        "generic_constraint.later",
-        "type does not satisfy constraint",
-    );
+    expect_error("generic_constraint.later", "type does not satisfy constraint");
 }
 
 // =============================================================================
@@ -2356,10 +2312,7 @@ fn test_defer_effect_unhandled() {
 #[ignore = "Waits for stages"]
 fn test_comptime_linear_error() {
     // Can't have linear types at compile time (no cleanup at compile time)
-    expect_error(
-        "comptime_linear.later",
-        "linear types not allowed at compile time",
-    );
+    expect_error("comptime_linear.later", "linear types not allowed at compile time");
 }
 
 #[test]
@@ -2456,10 +2409,7 @@ fn test_error_suggestion() {
 #[test]
 fn test_error_multiple() {
     // Multiple errors should all be reported
-    expect_error(
-        "error_multi.later",
-        "line 2: I don't know `nowhere`.\nline 3: I don't know `nobody`.",
-    );
+    expect_error("error_multi.later", "line 2: I don't know `nowhere`.\nline 3: I don't know `nobody`.");
 }
 
 #[test]
@@ -2491,10 +2441,7 @@ fn test_borrow_read_write_error() {
 #[ignore = "Waits for borrowing"]
 fn test_borrow_write_read_error() {
     // Can't read while borrowed for writing
-    expect_error(
-        "borrow_write_read.later",
-        "cannot access while mutably borrowed",
-    );
+    expect_error("borrow_write_read.later", "cannot access while mutably borrowed");
 }
 
 #[test]

@@ -9,6 +9,12 @@ crate-type = ["lib", "cdylib"]
 [lints.rust]
 unsafe_code = "deny"
 
+[lints.clippy]
+# An `Env` is compared by where it is, and that doesn't change.
+mutable_key_type = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
 [profile.release]
 opt-level = "s"
 lto = true

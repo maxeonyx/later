@@ -19,7 +19,8 @@ const KEYWORDS: &[&str] = &[
 ];
 /// In the vision, and not in what runs yet.
 const NOT_YET: &[&str] = &["effect", "match", "while", "handle", "type", "import", "export", "resume", "symbol"];
-const STARTS: &[&str] = &["let", "fn", "defer", "with", "nursery", "spawn", "if", "loop", "break", "continue", "return"];
+const STARTS: &[&str] =
+    &["let", "fn", "defer", "with", "nursery", "spawn", "if", "loop", "break", "continue", "return"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum What {
@@ -163,7 +164,12 @@ impl Letters<'_> {
                         Some('n') => plain.push('\n'),
                         Some('t') => plain.push('\t'),
                         Some(letter @ ('"' | '\\' | '{' | '}')) => plain.push(letter),
-                        _ => return Err(Fault::new(self.span(here), "I don't know this escape. There are \\n \\t \\\" \\\\ \\{ and \\}.")),
+                        _ => {
+                            return Err(Fault::new(
+                                self.span(here),
+                                "I don't know this escape. There are \\n \\t \\\" \\\\ \\{ and \\}.",
+                            ));
+                        }
                     }
                 }
                 '{' => {
@@ -174,7 +180,10 @@ impl Letters<'_> {
                     let hole = self.tokens(true)?;
                     self.deep -= 1;
                     if let [Token { what: What::End, .. }] = hole[..] {
-                        return Err(Fault::new(self.span(here), "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`."));
+                        return Err(Fault::new(
+                            self.span(here),
+                            "There's nothing in this. To write the signs themselves, use `\\{` and `\\}`.",
+                        ));
                     }
                     pieces.push(Piece::Hole(hole));
                 }
@@ -403,7 +412,9 @@ impl Reader {
         let token = self.next();
         match token.what {
             What::Word(word) if !KEYWORDS.contains(&&*word) && !NOT_YET.contains(&&*word) => Ok(word),
-            What::Word(word) => Err(Fault::new(token.span, format!("`{word}` already means something, so it can't be a name."))),
+            What::Word(word) => {
+                Err(Fault::new(token.span, format!("`{word}` already means something, so it can't be a name.")))
+            }
             _ => Err(Fault::new(token.span, why)),
         }
     }
@@ -448,7 +459,8 @@ impl Reader {
             if done {
                 // With a `;` after it, the last value's left behind too.
                 if dropped && statements.last().is_some_and(|last| matches!(last.does, Does::Expr(_))) {
-                    statements.push(Statement { span: end, does: Does::Expr(Rc::new(Expr { span: end, kind: Kind::Nil })) });
+                    statements
+                        .push(Statement { span: end, does: Does::Expr(Rc::new(Expr { span: end, kind: Kind::Nil })) });
                 }
                 break;
             }
@@ -457,7 +469,10 @@ impl Reader {
             if matches!(does, Does::Defer(_) | Does::With(_)) {
                 self.deeper(from)?;
                 if self.deep > deep + MOST_AROUND {
-                    return Err(Fault::new(from, format!("I can only keep {MOST_AROUND} of these for the end of one block.")));
+                    return Err(Fault::new(
+                        from,
+                        format!("I can only keep {MOST_AROUND} of these for the end of one block."),
+                    ));
                 }
             }
             let closed = matches!(does, Does::Defer(_) | Does::With(_) | Does::Fns(_));
@@ -484,7 +499,9 @@ impl Reader {
             (What::Int(..0), _) => SPACED,
             (What::Sign("["), _) => "To look inside a list, write `.[0]`.",
             (What::Sign("="), _) => "To see if two things are the same, write `==`.",
-            (What::Sign("."), Some(What::Word(word))) if is_word(word) => return Some(format!("Use a space here, and not a `.`: `tap open`, not `tap.{word}`.")),
+            (What::Sign("."), Some(What::Word(word))) if is_word(word) => {
+                return Some(format!("Use a space here, and not a `.`: `tap open`, not `tap.{word}`."));
+            }
             (What::Sign(":"), _) => "Types aren't built yet.",
             (What::Sign("."), _) => "Objects aren't built yet, so there are no fields to look in.",
             _ => return None,
@@ -561,7 +578,10 @@ impl Reader {
                     let from = self.next().span;
                     let name = self.name("I need a name for this.")?;
                     if *name == *"_" {
-                        return Err(Fault::new(self.last(), "`_` is for what you don't want, so a function can't have it for a name."));
+                        return Err(Fault::new(
+                            self.last(),
+                            "`_` is for what you don't want, so a function can't have it for a name.",
+                        ));
                     }
                     let outside = std::mem::take(&mut self.mentioned);
                     functions.push(self.function(from, Some(name))?);
@@ -586,11 +606,17 @@ impl Reader {
                     "error" => {
                         let name = self.name("I need a name for what went wrong, like `error(e)`.")?;
                         // In a nursery's own block this runs once the children have gone, and it's shut.
-                        let nursery = if self.inside.nursery == Nursery::Own { Nursery::None } else { self.inside.nursery };
+                        let nursery =
+                            if self.inside.nursery == Nursery::Own { Nursery::None } else { self.inside.nursery };
                         (Catches::Error(name), Inside { nursery, ..self.inside })
                     }
                     "cancel" => (Catches::Cancel, Inside { walled: Some("a `with cancel()`"), ..Inside::default() }),
-                    _ => return Err(Fault::new(start.span.to(self.last()), "Only `error(e)` and `cancel()` can be caught yet.")),
+                    _ => {
+                        return Err(Fault::new(
+                            start.span.to(self.last()),
+                            "Only `error(e)` and `cancel()` can be caught yet.",
+                        ));
+                    }
                 };
                 self.want(")", "I need a `)` here.")?;
                 let caught: &[Name] = match &catches {
@@ -604,10 +630,16 @@ impl Reader {
                 let name = self.name("I can't change this.")?;
                 let help = match self.known(&name) {
                     Some(Is::Changing) => None,
-                    Some(Is::Fixed) => Some(format!("`{name}` can't change. It would need to start as `let mut {name}`.")),
-                    Some(Is::Given) => Some(format!("`{name}` can't change. `let mut {name} = {name}` makes one that can.")),
+                    Some(Is::Fixed) => {
+                        Some(format!("`{name}` can't change. It would need to start as `let mut {name}`."))
+                    }
+                    Some(Is::Given) => {
+                        Some(format!("`{name}` can't change. `let mut {name} = {name}` makes one that can."))
+                    }
                     Some(Is::Function) => Some(format!("`{name}` is a function, and it can't change.")),
-                    None if is_word(&name) || THINGS.contains(&&*name) => Some(format!("`{name}` is always there, and it can't change.")),
+                    None if is_word(&name) || THINGS.contains(&&*name) => {
+                        Some(format!("`{name}` is always there, and it can't change."))
+                    }
                     None => Some(format!("There's no `{name}` yet. It would need to start as `let mut {name}`.")),
                 };
                 self.faults.extend(help.map(|help| Fault::new(start.span, help)));
@@ -622,7 +654,8 @@ impl Reader {
     fn neighbours(&self) -> Vec<Name> {
         let mut names = Vec::new();
         let mut at = self.at;
-        while let [Token { what: What::Word(keyword), .. }, Token { what: What::Word(name), .. }, ..] = &self.tokens[at..]
+        while let [Token { what: What::Word(keyword), .. }, Token { what: What::Word(name), .. }, ..] =
+            &self.tokens[at..]
             && **keyword == *"fn"
         {
             names.push(name.clone());
@@ -670,7 +703,10 @@ impl Reader {
             }
             let value = self.expr(true)?;
             self.names.truncate(known);
-            Rc::new(Block { span: value.span, statements: vec![Statement { span: value.span, does: Does::Expr(value) }] })
+            Rc::new(Block {
+                span: value.span,
+                statements: vec![Statement { span: value.span, does: Does::Expr(value) }],
+            })
         };
         let span = from.to(body.span);
         let captures = self.captures.pop().map(|(_, captures)| captures).unwrap_or_default();
@@ -714,7 +750,10 @@ impl Reader {
                     let known = Rc::new(Expr { span: token.span, kind: Kind::Bool(!both) });
                     let (right, known) = (only(right), only(known));
                     let (then, otherwise) = if both { (right, known) } else { (known, right) };
-                    Rc::new(Expr { span: from.to(right_span), kind: Kind::If { cond: left, then, otherwise: Some(otherwise) } })
+                    Rc::new(Expr {
+                        span: from.to(right_span),
+                        kind: Kind::If { cond: left, then, otherwise: Some(otherwise) },
+                    })
                 }
                 What::Word(word) if &**word == "await" && !token.new_line => {
                     self.next();
@@ -764,7 +803,10 @@ impl Reader {
         } else if is_word(name) {
             Kind::Word(name.clone())
         } else if THINGS.contains(&&**name) {
-            return Err(Fault::new(span, format!("The {name} goes first, and then what to do with it, like `tap open`.")));
+            return Err(Fault::new(
+                span,
+                format!("The {name} goes first, and then what to do with it, like `tap open`."),
+            ));
         } else if let Kind::Thing(thing) = &left.kind {
             return Err(Fault::new(span, cannot(name, thing)));
         } else {
@@ -806,7 +848,9 @@ impl Reader {
         }
         if acts {
             let help = match &token.what {
-                What::Word(word) if **word == *"await" => "`await` goes after what it waits for, like `kettle fill await`.",
+                What::Word(word) if **word == *"await" => {
+                    "`await` goes after what it waits for, like `kettle fill await`."
+                }
                 _ => "Nothing flows into this from its left.",
             };
             return Err(Fault::new(token.span, help));
@@ -928,7 +972,8 @@ impl Reader {
             }
             "spawn" => {
                 if self.inside.nursery == Nursery::None {
-                    self.faults.push(Fault::new(from, "There's no nursery open here. `spawn` goes inside a `nursery { }`."));
+                    self.faults
+                        .push(Fault::new(from, "There's no nursery open here. `spawn` goes inside a `nursery { }`."));
                 }
                 let sure = self.inside.nursery != Nursery::Perhaps;
                 let inside = Inside { nursery: Nursery::Around, walled: Some("a `spawn`"), ..Inside::default() };
@@ -938,7 +983,11 @@ impl Reader {
             "break" | "continue" | "return" => {
                 let allowed = if &**word == "return" { self.inside.function } else { self.inside.looped };
                 if !allowed {
-                    let place = self.inside.walled.unwrap_or(if &**word == "return" { "anything but a function" } else { "anything but a loop" });
+                    let place = self.inside.walled.unwrap_or(if &**word == "return" {
+                        "anything but a function"
+                    } else {
+                        "anything but a loop"
+                    });
                     self.faults.push(Fault::new(from, format!("You can't `{word}` out of {place}.")));
                 }
                 if &**word == "continue" {
@@ -990,19 +1039,21 @@ impl Reader {
         if name.split_once('-').is_some_and(|(left, right)| self.known(left).and(self.known(right)).is_some()) {
             return Err(Fault::new(span, SPACED));
         }
-        let names: BTreeSet<&str> = self.names.iter().map(|(known, _)| &**known).chain(THINGS.iter().copied()).collect();
-        let near = names.into_iter().filter(|known| far(known, name) <= name.len() / 3).min_by_key(|known| far(known, name));
+        let names: BTreeSet<&str> =
+            self.names.iter().map(|(known, _)| &**known).chain(THINGS.iter().copied()).collect();
+        let near =
+            names.into_iter().filter(|known| far(known, name) <= name.len() / 3).min_by_key(|known| far(known, name));
         let help = near.map(|known| format!(" Did you mean `{known}`?")).unwrap_or_default();
         self.faults.push(Fault::new(span, format!("I don't know `{name}`.{help}")));
         Ok(Kind::Nil)
     }
 
     fn anonymous(&mut self) -> Read<Rc<Expr>> {
-        let object = match &self.tokens[self.at + 1..] {
-            [Token { what: What::Sign("}" | "..."), .. }, ..] => true,
-            [Token { what: What::Word(_) | What::Text(_), .. }, Token { what: What::Sign(":" | ","), .. }, ..] => true,
-            _ => false,
-        };
+        let object = matches!(
+            &self.tokens[self.at + 1..],
+            [Token { what: What::Sign("}" | "..."), .. }, ..]
+                | [Token { what: What::Word(_) | What::Text(_), .. }, Token { what: What::Sign(":" | ","), .. }, ..]
+        );
         if object {
             return Err(Fault::new(self.peek().span, "This looks like an object, and they aren't built yet."));
         }

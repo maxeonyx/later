@@ -150,7 +150,10 @@ impl Page {
                 let args: Vec<String> = args.iter().map(|arg| quote(arg)).collect();
                 let taking = taking.map_or("null".into(), |id| id.to_string());
                 let word = quote(word.name);
-                format!(r#"{{"is":"say","id":{id},"to":{to},"word":{word},"args":[{}],"taking":{taking}}}"#, args.join(","))
+                format!(
+                    r#"{{"is":"say","id":{id},"to":{to},"word":{word},"args":[{}],"taking":{taking}}}"#,
+                    args.join(",")
+                )
             }
             Event::Forget { id } => format!(r#"{{"is":"forget","id":{id}}}"#),
             Event::At { task, span } => format!(r#"{{"is":"at","task":{task},{}}}"#, self.at(*span)),

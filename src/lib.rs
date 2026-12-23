@@ -8,9 +8,9 @@ use std::rc::Rc;
 mod check;
 mod env;
 pub mod fault;
-mod read;
 #[cfg(target_arch = "wasm32")]
 mod page;
+mod read;
 pub mod run;
 mod tree;
 pub mod value;
