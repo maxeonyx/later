@@ -46,8 +46,7 @@ export class Lit {
   hear({ is, task, start, end }) {
     if (is === 'at') {
       this.#show(this.#at.get(task) ?? [], 'been')
-      const first = this.#tokens.find(token => token.start >= start && token.element)
-      const here = this.#between(start, end).filter(token => token.depth === first.depth)
+      const here = this.#outer(start, end)
       this.#show(here, 'now')
       this.#at.set(task, here)
     } else if (is === 'back') {
@@ -66,13 +65,19 @@ export class Lit {
   blame(faults) {
     for (const { element } of this.#tokens) element?.removeAttribute('data-wrong')
     for (const { start, end } of faults) {
-      for (const { element } of this.#between(start, end)) element.dataset.wrong = ''
+      for (const { element } of this.#outer(start, end)) element.dataset.wrong = ''
     }
   }
 
   clear() {
     this.#at.clear()
     this.#show(this.#tokens, '')
+  }
+
+  /** Without what's inside its braces. */
+  #outer(start, end) {
+    const between = this.#between(start, end)
+    return between.filter(token => token.depth === between[0].depth)
   }
 
   #between(start, end) {

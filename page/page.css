@@ -58,7 +58,7 @@ main {
   animation: breathe 1.5s ease-in-out infinite;
 }
 @keyframes breathe { from, to { transform: scale(0.75); opacity: 0; } 45% { transform: scale(1); opacity: 0.55; } }
-#printed { position: absolute; left: 18px; bottom: 12px; white-space: pre-wrap; color: #ffe2b0; pointer-events: none; }
+#printed { position: absolute; left: 18px; bottom: 12px; white-space: pre-wrap; color: #ffe2b0; pointer-events: none; text-shadow: 0 1px 5px #000; }
 
 /* The program. Until it's run once, you only see as much as has happened. */
 #program { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 0 14px 16px; }
@@ -127,7 +127,7 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
   #strikes button[aria-pressed="false"]:hover::after { width: 100%; opacity: 0.5; }
   #strikes button[aria-pressed="true"]:hover::after { opacity: 0.4; }
 }
-#program a { display: inline-block; margin-top: 18px; color: #4c586d; text-decoration: none; }
+#program a { display: inline-block; margin-top: 18px; color: #64728a; text-decoration: none; }
 #program a:hover { color: var(--lamp); }
 
 /* What's under your thumb */
@@ -136,6 +136,7 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 #note code { font: inherit; color: #ffd2c4; }
 #note button { display: block; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
 #note button:hover { color: var(--lamp); }
+[data-running] #anyway { visibility: hidden; }
 
 #switch {
   flex: none;

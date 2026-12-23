@@ -38,17 +38,16 @@ function write(words) {
   if (text.value !== words) text.value = words
   program = read(words)
   next = null
+  root.classList.remove('refused')
   lit.set(words)
   lit.blame(program.faults)
   pencil.set(words)
   tell(program.faults[0]?.message)
   $('anyway').hidden = !program.reads || program.faults.length === 0
   $('back').hidden = words === KITCHEN
-  root.toggleAttribute('data-not-later', false)
 }
 
 function tell(message) {
-  $('note').hidden = !message
   $('wrong').replaceChildren(...(message ?? '').split('`').map((part, at) => {
     if (at % 2 === 0) return part
     const code = document.createElement('code')
@@ -86,11 +85,26 @@ function refuse() {
   root.classList.add('refused')
 }
 
-function begin() {
+/** `later` wouldn't run it with a fault in it, so then it isn't `later` that does. */
+function enter() {
   lit.clear()
-  stopAt = null
   visit = new Visit(program, house, event => lit.hear(event))
+  root.toggleAttribute('data-running', true)
+  root.toggleAttribute('data-not-later', program.faults.length > 0)
+}
+
+function begin() {
+  if (goingOut) house = new House()
+  goingOut = false
+  stopAt = null
+  enter()
   flick(true)
+}
+
+function gone() {
+  visit = null
+  root.toggleAttribute('data-running', false)
+  root.toggleAttribute('data-not-later', false)
 }
 
 function stop() {
@@ -110,44 +124,45 @@ function retire() {
 /** The power goes. The program's gone, and whatever it left is as it left it. */
 function kill() {
   visit?.kill()
-  visit = null
+  gone()
   lit.clear()
   flick(false)
 }
 
-lever.addEventListener('click', () => {
+// A finger that's holding the tap keeps another's `click` from coming, so this goes by the touch itself.
+lever.addEventListener('pointerdown', event => { if (event.button === 0) press() })
+lever.addEventListener('click', event => {
+  noise.wake()
+  if (event.detail === 0) press()
+})
+function press() {
   noise.wake()
   if (visit && out < 0.5) {
     if (visit.stopped) refuse()
     stop()
-  } else if (house.power === 0) {
+  } else if (powerless()) {
     refuse()
-    hint = { name: 'fuse', until: clock + 2.4 }
-  } else if (program.faults.length > 0 && !root.hasAttribute('data-not-later')) {
+  } else if (program.faults.length > 0) {
     refuse()
     // Going out at once shows that it was this press that did it.
     if (program.reads) goOut(1.2)
-  } else if (goingOut) {
-    house = new House()
-    goingOut = false
-    begin()
   } else {
     begin()
   }
-})
+}
 $('anyway').addEventListener('click', () => {
   noise.wake()
-  root.toggleAttribute('data-not-later', true)
-  if (goingOut) {
-    house = new House()
-    goingOut = false
-  }
-  begin()
+  if (!powerless()) begin()
 })
+function powerless() {
+  if (goingOut || house.power === 1) return false
+  hint = { name: 'fuse', until: clock + 2.4 }
+  return true
+}
 document.addEventListener('keydown', event => {
   if (event.key !== ' ' || event.target.closest?.('textarea, button')) return
   event.preventDefault()
-  if (!event.repeat) lever.click()
+  if (!event.repeat) press()
 })
 
 // The hill
@@ -190,9 +205,7 @@ function goIn(at) {
   const run = others[at]
   mine = at
   house = new House()
-  lit.clear()
-  root.toggleAttribute('data-not-later', program.faults.length > 0)
-  visit = new Visit(program, house, event => lit.hear(event))
+  enter()
   while (!visit.end && house.now < run.at - 1.6) visit.tick(1 / 60)
   house.answers()
   flick(true)
@@ -302,13 +315,13 @@ function live(dt) {
   } catch (error) {
     // The interpreter's broken. The house isn't, and it stays as it was left.
     console.error(error)
-    visit = null
+    gone()
     tell(`The interpreter broke: ${error.message}`)
   }
   if (!visit?.end) return
   const { end, stopped } = visit
   const old = visit.program !== program
-  visit = null
+  gone()
   if (old) return
   root.toggleAttribute('data-read', true)
   flick(false)

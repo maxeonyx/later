@@ -44,6 +44,7 @@ export class Pencil {
 
     let from = null, drawn = null
     button.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return
       from = event.clientX
       drawn = null
     })
@@ -56,13 +57,14 @@ export class Pencil {
     })
     for (const kind of ['pointerup', 'pointercancel']) {
       button.addEventListener(kind, () => {
+        const done = kind === 'pointerup' && from !== null && (drawn === null || drawn > 0.4)
         from = null
         button.style.removeProperty('--drawn')
+        if (done) change(drawn ?? 0)
       })
     }
-    // This comes after `pointerup`.
-    button.addEventListener('click', () => {
-      if (drawn === null || drawn > 0.4) change(drawn ?? 0)
+    button.addEventListener('click', event => {
+      if (event.detail === 0) change(0)
     })
     return button
   }
