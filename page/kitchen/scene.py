@@ -813,7 +813,7 @@ def lights(m):
     for i in range(10):
         a = 2 * math.pi * i / 10
         at = RING + Vector((0.118 * math.cos(a), 0.118 * math.sin(a), 0.055))
-        for name, names, energy, color in (("room", shapes - hob - pan, 0.42, (0.075, 0.27, 1.0)), ("hob", hob, 0.010, (0.075, 0.27, 1.0)), ("pan", pan, 0.05, (0.55, 0.42, 1.0))):
+        for name, names, energy, color in (("room", shapes - hob - pan, 0.42, (0.075, 0.27, 1.0)), ("hob", hob, 0.003, (0.075, 0.27, 1.0)), ("pan", pan, 0.012, (0.55, 0.42, 1.0))):
             falls_on(light(f"flame_{name}_{i}", "POINT", at, energy, color, shadow_soft_size=0.012), names)
     light("match_light", "POINT", MATCHBOX + Vector((0.02, -0.03, 0.16)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)
     light("match_ring_light", "POINT", RING + Vector((-0.15, -0.16, 0.10)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)

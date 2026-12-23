@@ -90,6 +90,8 @@ def layout():
         spout=at(spout + Vector((0, 0, 0.002))),
         kettle_low=at(kettle + Vector((0, 0, scene.WATER[0]))),
         kettle_high=at(kettle + Vector((0, 0, scene.WATER[1]))),
+        kettle_lip=at(kettle + Vector((0, -0.107, 0.381)))[1],
+        kettle_neck=at(kettle + Vector((0, -0.135, 0.312)))[1],
         stream=at(spout + Vector((0.014, 0, 0)))[0] - at(spout)[0],
         ring=at(ring + Vector((0, 0, 0.034))),
         ring_across=at(ring + Vector((0.100, 0, 0.034)))[0] - at(ring + Vector((0, 0, 0.034)))[0],
@@ -142,7 +144,7 @@ def prepare(samples, threads):
     s.cycles.device = "CPU"
     s.cycles.samples = samples
     s.cycles.use_adaptive_sampling = True
-    s.cycles.adaptive_threshold = 0.02
+    s.cycles.adaptive_threshold = 0.03
     s.cycles.use_denoising = True
     s.cycles.denoiser = "OPENIMAGEDENOISE"
     s.cycles.max_bounces = 10

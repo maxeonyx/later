@@ -6,6 +6,7 @@ export const names = ['moon', 'lamp', 'ring', 'fridge', 'match', 'door_moon', 'd
 
 const LIGHTS = ['moon', 'lamp', 'fridge', 'ring', 'match']
 const STRENGTH = { moon: 0.022, lamp: 1, fridge: 0.62, ring: 0.6, match: 0.35 }
+const GLARE = { moon: 1, lamp: 1, fridge: 1.3, ring: 2.4, match: 2 } // how much more it fills the eye than the room
 const SMALL = ['lever', 'water', 'fuse', 'knob']
 
 const { parts, marks, frames, cells, scales, lit, brightness, spills } = layout
@@ -69,6 +70,10 @@ vec2 smallAt(vec2 at, int part, float frame) {
   return cell.xy + vec2(frame * cell.z, 0) + within * cell.zw;
 }
 
+const vec2 burner = ${point(marks.ring)};
+const float across = ${number(marks.ring_across)}, down = ${number(marks.ring_down)}, tall = ${number(marks.flame)};
+const vec2 panAt = ${point(marks.pan)};
+const float panAcross = ${number(marks.pan_across)}, panDown = ${number(marks.pan_down)};
 vec3 room(vec2 at) {
   vec3 byMoon = open(texture(moon, at), ${point(scales.moon)});
   vec3 byLamp = open(texture(lamp, at), ${point(scales.lamp)});
@@ -97,21 +102,26 @@ vec3 room(vec2 at) {
       byRing = mix(byRing, mix(open(texture(small_ring, a), ${point(scales.small_ring)}), open(texture(small_ring, b), ${point(scales.small_ring)}), small[i].z), here);
     }
   }
+  // By their own light the flames would be lost against the hob.
+  vec2 near = (at - vec2(burner.x, .5 * (burner.y + panAt.y + panDown))) / vec2(across * 1.9, .5 * (burner.y - panAt.y) + down * 1.5);
+  byRing *= 1. - .93 * exp(-pow(dot(near, near), 2.));
   return byMoon * moonlight + byLamp * lamplight + byFridge * fridgelight + byRing * ringlight + byMatch * matchlight;
 }
 
 const vec2 spout = ${point(marks.spout)}, kettleLow = ${point(marks.kettle_low)}, kettleHigh = ${point(marks.kettle_high)};
-const float streamWidth = ${number(marks.stream)};
+const float streamWidth = ${number(marks.stream)}, kettleLip = ${number(marks.kettle_lip)}, kettleNeck = ${number(marks.kettle_neck)};
 void water(inout vec3 light) {
   float bottom = mix(kettleLow.y, kettleHigh.y, level), fall = (uv.y - spout.y) / (bottom - spout.y);
   if (fall < 0. || fall > 1.03 || abs(uv.x - spout.x) > .03) return;
   float wide = streamWidth * mix(.35, 1., flow) * (1. - .28 * fall);
   float sway = (noise(vec2(uv.y * 30. - now * 7., 2.)) - .5) * .0016 * fall;
   float d = (uv.x - spout.x - sway) / wide;
-  float body = smoothstep(1., .72, abs(d)) * smoothstep(.02, .16, flow) * smoothstep(1.03, .99, fall);
+  float body = smoothstep(1., .72, abs(d)) * smoothstep(.02, .16, flow) * smoothstep(0., .03, fall) * smoothstep(1.03, .99, fall);
   // The last of it comes in drops.
   float beads = smoothstep(.45, .7, noise(vec2(3., uv.y * 34. - now * 13.)));
   body *= mix(beads, 1., smoothstep(.12, .4, flow));
+  // It goes in behind the kettle's collar.
+  body *= 1. - smoothstep(kettleLip - .001, kettleLip, uv.y) * smoothstep(kettleNeck + .001, kettleNeck, uv.y);
   if (body > 0.) {
     vec3 behind = room(uv + vec2(d * abs(d) * -.016, .004)) * .78;
     float threads = noise(vec2(d * 3.2 + 9., uv.y * 26. - now * 11.));
@@ -124,10 +134,6 @@ void water(inout vec3 light) {
   light += byTap * foam * .9 * smoothstep(.1, .6, flow);
 }
 
-const vec2 burner = ${point(marks.ring)};
-const float across = ${number(marks.ring_across)}, down = ${number(marks.ring_down)}, tall = ${number(marks.flame)};
-const vec2 panAt = ${point(marks.pan)};
-const float panAcross = ${number(marks.pan_across)}, panDown = ${number(marks.pan_down)};
 vec3 crown() {
   vec2 from = (uv - burner) / vec2(across, 1.);
   if (flame <= 0. || abs(from.x) > 1.7 || from.y > down * 1.8 || from.y < -down - tall * 1.6) return vec3(0);
@@ -136,11 +142,11 @@ vec3 crown() {
     float turn = (float(i) + .5) / 14., a = turn * 6.28318;
     float caught = smoothstep(turn * .8, turn * .8 + .2, flame);   // it lights round the ring
     if (caught <= 0.) continue;
-    float alive = noise(vec2(float(i) * 3.7, now * 7.)), high = tall * caught * (.80 + .34 * alive);
+    float alive = noise(vec2(float(i) * 3.7, now * 7.)), high = tall * caught * (.52 + .22 * alive);
     float t = (sin(a) * down + burner.y - uv.y) / high;
     if (t <= 0. || t >= 1.) continue;
     float x = abs(from.x - cos(a) * (1. + .34 * t * t) - (noise(vec2(float(i), now * 4.)) - .5) * .10 * t);
-    float tongue = .21 * pow(t, .4) * pow(1. - t, .7) * 1.6, heart = .13 * pow(t, .3) * max(0., 1. - t * 1.9);
+    float tongue = .30 * pow(t, .35) * pow(1. - t, .8) * 1.6, heart = .16 * pow(t, .3) * max(0., 1. - t * 1.9);
     float far = .7 + .3 * sin(a);
     light += far * caught * (vec3(.04, .15, 1.) * smoothstep(1., .1, x / tongue) * .8 + vec3(.22, .62, 1.) * smoothstep(1., .5, x / max(heart, 1e-4)) + vec3(.55, .18, .5) * smoothstep(1., 0., x / tongue) * smoothstep(.5, .95, t) * .35);
   }
@@ -291,7 +297,7 @@ export async function picture(canvas, images) {
     }
 
     // The eye sees by how bright the room is, quick to shut against light and slow to open in the dark.
-    const bright = LIGHTS.reduce((sum, light) => sum + strength[light] * brightness[light], 0)
+    const bright = LIGHTS.reduce((sum, light) => sum + strength[light] * brightness[light] * GLARE[light], 0)
     const wanted = Math.log(0.24 / Math.pow(bright + 0.00025, 0.924))
     const passed = last === undefined ? Infinity : clamp(now - last, 0, 1)
     last = now
