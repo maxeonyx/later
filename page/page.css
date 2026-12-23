@@ -1,3 +1,4 @@
+@font-face { font-family: Fantasque; src: url({{FONT}}); }
 * { box-sizing: border-box; margin: 0; }
 html {
   height: 100%;
@@ -8,9 +9,14 @@ html {
   /* How much of the kitchen's light there is, from 0 to 1. */
   --light: 0;
   --lamp: #ffc36b;
-  --code: 11.5px/14px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* The program's 32 across, beside the switch, and 22 down: as big as fits. */
+  --stage: min(90vw, 56dvh);
+  --across: calc(100vw - 170px);
+  --down: calc((100dvh - var(--stage) - 18px) / 22);
+  --size: clamp(11px, min(var(--across) / 16.6, var(--down) / 1.14), 16px);
+  --row: clamp(1.14 * var(--size), var(--down), 1.4 * var(--size));
 }
-body { height: 100%; overflow: hidden; font: var(--code); }
+body { height: 100%; overflow: hidden; font: var(--size)/var(--row) Fantasque, monospace; }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; border-radius: 3px; }
@@ -25,9 +31,7 @@ main {
 /* The kitchen, and the hill */
 #stage {
   grid-column: 1 / -1;
-  width: 100%;
-  aspect-ratio: 10 / 9;
-  max-height: 56dvh;
+  height: var(--stage);
   position: relative;
   overflow: hidden;
   touch-action: none;
@@ -59,7 +63,7 @@ main {
 /* The program. Until it's run once, you only see as much as has happened. */
 #program { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 0 14px 16px; }
 #page { position: relative; width: max-content; min-width: 100%; }
-#lit, #text { font: inherit; tab-size: 2; white-space: pre; letter-spacing: 0; }
+#lit, #text { font: inherit; font-variant-ligatures: none; tab-size: 2; white-space: pre; letter-spacing: 0; }
 #lit { pointer-events: none; }
 #text {
   position: absolute;
@@ -81,24 +85,54 @@ main {
 html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 #lit span[data-lit="been"] { color: #c08a4c; }
 #lit span[data-lit="now"] { color: #ffe2b0; text-shadow: 0 0 12px #ff9b3c99; transition-duration: 0.06s; }
-#lit .aside { color: #5c6679; text-decoration: line-through #ff7a5c 1.5px; }
-#lit span[data-wrong] { color: #ff8f73; text-decoration: underline wavy #ff5b3c 1px; text-underline-offset: 2px; }
+#lit .aside { color: #5c6679; }
+#lit span[data-wrong] { color: #ff8f73; text-decoration: underline wavy #ff5b3c 1px; text-underline-offset: 2px; transition: text-shadow 0.9s; }
+.refused #lit span[data-wrong] { animation: blamed 0.9s; }
+@keyframes blamed { from, 30% { color: #ffe1d8; text-shadow: 0 0 14px #ff5b3c; } }
 #strikes button {
   position: absolute;
   left: calc(var(--column) * 1ch);
   top: calc(var(--line) * 1lh);
   width: calc(var(--length) * 1ch);
   height: 1lh;
+  touch-action: pan-y;
 }
+/* As big as a finger. */
 #strikes button::before { content: ""; position: absolute; inset: -0.55lh -1ch -0.55lh -1.2ch; }
-#strikes button:hover { background: linear-gradient(#ff7a5cb0, #ff7a5cb0) 0 54% / 100% 1px no-repeat; }
-#strikes button[aria-pressed="true"]:hover { background: #ffc36b1c; }
+/* The line, in red pencil. */
+#strikes button::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.5lh;
+  height: 2px;
+  width: calc(var(--drawn, 0) * 100%);
+  border-radius: 2px;
+  background: #ff7a5c;
+  transform: rotate(-0.4deg);
+  transform-origin: 0;
+}
+#strikes button[aria-pressed="true"]::after { width: 100%; }
+#strikes .just[aria-pressed="true"]::after { animation: draw 0.24s ease-out; }
+#strikes .just[aria-pressed="false"]::after { animation: rub 0.2s ease-in; }
+@keyframes draw { from { width: calc(var(--from) * 100%); } }
+@keyframes rub { from { width: 100%; } }
+/* Somebody else's finger, drawing along it. */
+#strikes i { position: absolute; left: 0; top: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; background: radial-gradient(#ffd9c8a0, #ff7a5c30 55%, #0000 70%); opacity: 0; }
+#strikes .traced::after { animation: trace 2.6s ease-in-out; }
+#strikes .traced i { animation: finger 2.6s ease-in-out; }
+@keyframes trace { from { width: 0; } 55%, to { width: 100%; } 75% { opacity: 1; } to { opacity: 0; } }
+@keyframes finger { from { left: 0; opacity: 0; } 12% { opacity: 1; } 55%, to { left: 100%; } 55% { opacity: 1; } 68%, to { opacity: 0; } }
+@media (hover: hover) {
+  #strikes button[aria-pressed="false"]:hover::after { width: 100%; opacity: 0.5; }
+  #strikes button[aria-pressed="true"]:hover::after { opacity: 0.4; }
+}
 #program a { display: inline-block; margin-top: 18px; color: #4c586d; text-decoration: none; }
 #program a:hover { color: var(--lamp); }
 
 /* What's under your thumb */
 #side { width: 146px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 12px max(22px, env(safe-area-inset-bottom)) 0; gap: 16px; }
-#note { width: 100%; font-size: 12px; line-height: 16px; color: #ff9c82; }
+#note { width: 100%; font-size: 13px; line-height: 16px; color: #ff9c82; }
 #note code { font: inherit; color: #ffd2c4; }
 #note button { display: block; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
 #note button:hover { color: var(--lamp); }
@@ -149,16 +183,37 @@ html:not([data-read]) :is(#strikes, #program a) { visibility: hidden; }
 }
 [aria-checked="true"] .rocker::before { transform: scaleY(-1); }
 [aria-checked="true"] .rocker::after { opacity: 0.18; box-shadow: none; }
-.refused .rocker::before { animation: refused 0.22s steps(1); }
-@keyframes refused { from { transform: scaleY(-1); } 60%, to { transform: none; } }
-.make { position: absolute; left: 0; right: 0; bottom: 10px; font: 600 11px/14px ui-rounded, "Nunito", system-ui, sans-serif; letter-spacing: 0.08em; color: color-mix(in oklab, #6f7a8d, #6d5f49 calc(var(--light) * 100%)); }
+.refused .rocker::before { animation: refused 0.24s steps(1); }
+.refused .rocker::after { animation: flare 0.9s; }
+@keyframes refused { from { transform: scaleY(-1); } 70%, to { transform: none; } }
+@keyframes flare { from, 25% { opacity: 0.2; } 30%, 55% { opacity: 1; background: #ff4a2c; box-shadow: 0 0 14px 5px #ff4a2c, 0 0 60px 26px #ff3a1c80; } }
+.make { position: absolute; left: 0; right: 0; bottom: 10px; font-size: 13px; line-height: 14px; letter-spacing: 0.06em; color: color-mix(in oklab, #6f7a8d, #6d5f49 calc(var(--light) * 100%)); }
 [data-not-later] .make { text-decoration: line-through #ff5b3c 2px; }
 
 @media (min-aspect-ratio: 1/1) {
-  html { --code: 14px/20px ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  html { --size: 17px; --row: 23px; }
   main { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) max(340px, 27vw); }
-  #stage { grid-row: 1 / -1; grid-column: 1; height: 100dvh; max-height: none; aspect-ratio: auto; }
+  #stage { grid-row: 1 / -1; grid-column: 1; height: 100dvh; }
   #program { padding: 5vh 0 0 30px; }
   #side { width: auto; padding: 0 0 6vh 30px; flex-direction: row-reverse; justify-content: flex-end; align-items: flex-end; gap: 26px; }
-  #note { width: 170px; font-size: 14px; line-height: 20px; }
+  #note { width: 170px; font-size: 15px; line-height: 20px; }
+}
+@media (min-aspect-ratio: 1/1) and (max-height: 520px) {
+  html {
+    --stage: min(100dvh * 10 / 9, 100vw - 390px);
+    --across: calc(100vw - var(--stage) - 176px);
+    --down: calc((100dvh - 14px) / 22);
+    --size: clamp(11px, min(var(--across) / 16.6, var(--down) / 1.14), 16px);
+    --row: clamp(1.14 * var(--size), var(--down), 1.4 * var(--size));
+  }
+  main { grid-template: minmax(0, 1fr) / var(--stage) minmax(0, 1fr) auto; }
+  #program { padding: 7px 0 7px 16px; }
+  #side { width: 146px; flex-direction: column; padding: 0 12px 22px 0; }
+  #note { width: 100%; font-size: 13px; line-height: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #strikes .traced::after { width: 100%; animation: blink 2.6s; }
+  #strikes .traced i, #hint { animation: none; }
+  #hint { opacity: 0.4; }
+  @keyframes blink { from, to { opacity: 0; } 30%, 60% { opacity: 1; } }
 }

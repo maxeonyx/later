@@ -5,11 +5,12 @@ export class Visit {
   stopped = false
   #turning = false
   #run
-  #hear
 
   constructor(program, house, hear = () => {}) {
+    this.program = program
     this.house = house
-    this.#hear = hear
+    /** Told where the program is. */
+    this.hear = hear
     this.#run = program.start()
     this.#listen()
   }
@@ -42,7 +43,7 @@ export class Visit {
       for (const event of events) {
         if (event.is === 'say') this.house.tell(event)
         else if (event.is === 'forget') this.house.forget(event.id)
-        else this.#hear(event)
+        else this.hear(event)
       }
       this.end = end
       this.#turning = turning

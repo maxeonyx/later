@@ -3,7 +3,7 @@ import { House } from './house.js'
 import { Visit } from './visit.js'
 import { moments, ticks } from './moments.js'
 import { Lit } from './text.js'
-import { strikes } from './strike.js'
+import { Pencil } from './pencil.js'
 import { picture, names } from './picture.js'
 import { hill } from './hill.js'
 import { sound } from './sound.js'
@@ -20,6 +20,19 @@ const text = $('text')
 const lit = new Lit($('lit'))
 /** What the text says now. */
 let program
+const pencil = new Pencil($('strikes'), words => {
+  noise.click(false)
+  seen.struck = true
+  change(words)
+})
+
+/** The program's different now. One that's running is asked to stop, and tidies up. */
+function change(words) {
+  retire()
+  write(words)
+  // On the hill, every house shows what that would do.
+  if (goingOut && program.reads) sweep(0.1)
+}
 
 function write(words) {
   if (text.value !== words) text.value = words
@@ -27,19 +40,7 @@ function write(words) {
   next = null
   lit.set(words)
   lit.blame(program.faults)
-  $('strikes').replaceChildren(...strikes(words).map(({ at, column, length, struck, text }) => {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.setAttribute('aria-pressed', struck)
-    button.setAttribute('aria-label', `Strike out line ${at + 1}`)
-    button.style.cssText = `--line: ${at}; --column: ${column}; --length: ${length}`
-    button.addEventListener('click', () => {
-      leave()
-      write(text)
-      noise.click(false)
-    })
-    return button
-  }))
+  pencil.set(words)
   tell(program.faults[0]?.message)
   $('anyway').hidden = !program.reads || program.faults.length === 0
   $('back').hidden = words === KITCHEN
@@ -57,23 +58,19 @@ function tell(message) {
 }
 
 text.addEventListener('focus', () => root.toggleAttribute('data-read', true))
-text.addEventListener('input', () => {
-  leave()
-  write(text.value)
-})
-$('back').addEventListener('click', () => {
-  leave()
-  write(KITCHEN)
-})
+text.addEventListener('input', () => change(text.value))
+$('back').addEventListener('click', () => change(KITCHEN))
 
 // The kitchen
 
 let house = new House()
+/** Will it go back to the hill by itself? */
+let returning = false
 /** The program in the house, while there is one. */
 let visit = null
 /** When to stop it, if this is a moment from the hill. */
 let stopAt = null
-const seen = { stops: 0, held: false, hills: new Set() }
+const seen = { stops: 0, held: false, struck: false, hills: new Set() }
 
 const lever = $('switch')
 function flick(on) {
@@ -84,9 +81,9 @@ function flick(on) {
 /** It rocks, and comes back. */
 function refuse() {
   noise.click(true)
-  lever.classList.remove('refused')
-  void lever.offsetWidth
-  lever.classList.add('refused')
+  root.classList.remove('refused')
+  void root.offsetWidth
+  root.classList.add('refused')
 }
 
 function begin() {
@@ -101,9 +98,18 @@ function stop() {
   flick(false)
 }
 
-/** The program's gone, and whatever it left is as it left it. */
-function leave() {
-  if (visit) visit.kill()
+/** The program's asked to stop, and nobody's watching where it is any more. */
+function retire() {
+  if (!visit) return
+  visit.stop()
+  visit.hear = () => {}
+  lit.clear()
+  flick(false)
+}
+
+/** The power goes. The program's gone, and whatever it left is as it left it. */
+function kill() {
+  visit?.kill()
   visit = null
   lit.clear()
   flick(false)
@@ -119,7 +125,8 @@ lever.addEventListener('click', () => {
     hint = { name: 'fuse', until: clock + 2.4 }
   } else if (program.faults.length > 0 && !root.hasAttribute('data-not-later')) {
     refuse()
-    if (program.reads) goOut()
+    // Going out at once shows that it was this press that did it.
+    if (program.reads) goOut(1.2)
   } else if (goingOut) {
     house = new House()
     goingOut = false
@@ -149,21 +156,30 @@ document.addEventListener('keydown', event => {
 let others = []
 /** The next lot, built and not begun. */
 let next = null
-let began = 0
+/** How long they've been going, in the hill's seconds. */
+let swept = 0
+const SPEED = 3.5
 /** Which of them is this one. */
 let mine = 0
-/** Where the camera's going, and how far out it is. */
+/** Where the camera's going, how far out it is, and how long the whole way takes. */
 let goingOut = false
 let out = 0
+let way = 3
 
-function goOut() {
-  if (visit) leave()
+/** Every house starts again, with the program as it is now, in `wait` seconds. */
+function sweep(wait) {
   others = next ?? moments(program)
   next = null
   const stopped = house.stoppedAt ?? 0
   mine = others.reduce((near, one, at) => Math.abs(one.at - stopped) < Math.abs(others[near].at - stopped) ? at : near, 0)
   others.forEach((one, at) => { one.wait = at / others.length * 0.7 })
-  began = clock + 2
+  swept = -wait
+}
+
+function goOut(seconds = 3) {
+  retire()
+  sweep(goingOut ? 0.1 : seconds * 0.7)
+  way = seconds
   goingOut = true
   seen.hills.add(text.value)
   $('away').hidden = false
@@ -182,6 +198,7 @@ function goIn(at) {
   flick(true)
   stopAt = run.at
   goingOut = false
+  returning = true
 }
 
 $('away').addEventListener('click', () => {
@@ -254,7 +271,7 @@ for (const kind of ['pointerup', 'pointercancel']) {
       return
     }
     house.turn(hand.name)
-    if (house.power === 0 && visit) leave()
+    if (house.power === 0) kill()
   })
 }
 
@@ -264,6 +281,15 @@ for (const kind of ['pointerup', 'pointercancel']) {
 let hint = null
 let clock = 0
 let last
+/** How long it's been since anything happened, and when to show that a line can be struck out. */
+let calm = 0
+let trace = 0
+for (const kind of ['pointerdown', 'pointermove', 'keydown', 'input']) {
+  document.addEventListener(kind, () => {
+    calm = 0
+    if (kind !== 'pointermove') returning = false
+  }, { capture: true })
+}
 
 function live(dt) {
   if (!visit) {
@@ -281,14 +307,15 @@ function live(dt) {
   }
   if (!visit?.end) return
   const { end, stopped } = visit
-  const fromTheHill = stopAt !== null
+  const old = visit.program !== program
   visit = null
+  if (old) return
   root.toggleAttribute('data-read', true)
   flick(false)
   if (end.how === 'failed') {
     tell(end.message)
     lit.blame([end])
-  } else if (stopped && !fromTheHill) {
+  } else if (stopped && stopAt === null) {
     seen.stops++
     if (!seen.hills.has(text.value)) {
       // It takes a moment to build, so that happens while it's dark.
@@ -306,16 +333,15 @@ const ease = t => t * t * (3 - 2 * t)
 function frame(time) {
   const dt = Math.min(0.05, (time - (last ?? time)) / 1000)
   last = time
-  const before = clock
   clock += dt
 
   if (visit && !visit.stopped) house.stoppedAt = house.now
   live(dt)
-  out = Math.min(1, Math.max(0, out + (goingOut ? dt / 3 : -dt / 1.4)))
+  out = Math.min(1, Math.max(0, out + (goingOut ? dt / way : -dt / 1.4)))
   if (out > 0) {
-    const SPEED = 3.5
+    swept += dt
     for (const [at, one] of others.entries()) {
-      const from = Math.max(0, (before - began - one.wait) * SPEED), to = Math.max(0, (clock - began - one.wait) * SPEED)
+      const from = Math.max(0, (swept - dt - one.wait) * SPEED), to = Math.max(0, (swept - one.wait) * SPEED)
       const lamp = one.house.light.glow
       for (let i = ticks(from, to); i > 0; i--) one.tick()
       if (lamp > 0 && one.house.light.glow === 0) noise.out(hillside.spot(at, others.length)[0] * 2 - 1)
@@ -334,9 +360,25 @@ function frame(time) {
   }
   if (out > 0) hillside.draw({ houses: others.map((one, at) => (at === mine && !goingOut ? house : one.house).shows()), mine, out: ease(out), now: clock, inside: $('kitchen') })
 
+  rest(dt)
   point()
   $('printed').textContent = house.printed.slice(-4).join('\n')
   requestAnimationFrame(frame)
+}
+
+/** What happens when nothing does. */
+function rest(dt) {
+  const still = !visit && (out === 0 || goingOut && swept > others.at(-1).at / SPEED + 1.5)
+  calm = still ? calm + dt : 0
+  if (calm === 0) trace = 1.2
+  if (returning && calm > (Object.values(house.shows()).some(shown => shown > 0) ? 2.6 : 1.2)) {
+    returning = false
+    goingOut = true
+  }
+  if (calm > trace && !returning && !seen.struck && seen.hills.size > 0 && program.faults.length === 0) {
+    pencil.trace()
+    trace += 5
+  }
 }
 
 /** Breathes on whatever's worth touching next. */
