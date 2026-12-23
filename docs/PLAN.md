@@ -94,7 +94,7 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 
 ### Still open
 
-- **`with cancel()` and `with error(e)` with the same body**: a transaction needs both, or being stopped leaves it neither committed nor rolled back. They can go in either order, and `examples/transfer.later` has both. Should one handler cover every early way out?
+- **`with cancel()` and `with error(e)` with the same body**: a transaction needs both, or being stopped leaves it neither committed nor rolled back. So the vision's `transfer`, which has only `with error(e)`, is refused. They can go in either order, and `examples/transfer.later` has both. Should one handler cover every early way out?
 - **Handler syntax for effects of your own**: `examples/` shows six or more forms.
 - **Linear struct field access**: should `.field` borrow or move? Destructuring moves, dot access borrows?
 - **Linear list indexing**: random index access on linear lists: borrow or error? Need special iteration/destructuring.
