@@ -15,7 +15,6 @@ import time
 
 import bpy
 import numpy as np
-from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
 sys.dont_write_bytecode = True
@@ -33,8 +32,10 @@ FRIDGE_SPILLS = (0.12, 0.35, 0.65, 1.0)
 
 def at(point):
     """Where a point is in the frame, from its top left corner, in 0..1."""
-    x, y, _ = world_to_camera_view(bpy.context.scene, scene.made["camera"], Vector(point))
-    return x, 1 - y
+    camera = scene.made["camera"]
+    x, y, z = Vector(point) - camera.location
+    wide = 2 * math.tan(camera.data.angle / 2) * y  # the camera is level, and looks along y
+    return 0.5 + x / wide, 0.5 - (z / wide - camera.data.shift_y) * ASPECT
 
 
 def around(points, margin=0.006):

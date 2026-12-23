@@ -395,8 +395,8 @@ def window(m):
     box("sill", (x0 - 0.09, -0.10, z0 - 0.035), (x1 + 0.09, 0.10, z0), white, round=0.012)
     middle = (x0 + x1) / 2
     for name, low, high in (
-        ("sash_left", (x0, 0.07, z0), (x0 + 0.045, 0.11, z1)),
-        ("sash_right", (x1 - 0.045, 0.07, z0), (x1, 0.11, z1)),
+        ("sash_left", (x0, 0.073, z0 + 0.01), (x0 + 0.045, 0.107, z1 - 0.01)),
+        ("sash_right", (x1 - 0.045, 0.073, z0 + 0.01), (x1, 0.107, z1 - 0.01)),
         ("sash_top", (x0, 0.07, z1 - 0.045), (x1, 0.11, z1)),
         ("sash_bottom", (x0, 0.07, z0), (x1, 0.11, z0 + 0.05)),
         ("sash_middle", (middle - 0.022, 0.068, z0), (middle + 0.022, 0.108, z1)),
@@ -412,8 +412,8 @@ def window(m):
     out, glow = nodes.new("ShaderNodeOutputMaterial"), nodes.new("ShaderNodeEmission")
     coords, split = nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeSeparateXYZ")
     ramp = nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = (0.150, 0.270, 0.400, 1)
-    ramp.color_ramp.elements[1].color = (0.020, 0.048, 0.125, 1)
+    ramp.color_ramp.elements[0].color = (0.0042, 0.0118, 0.0290, 1)
+    ramp.color_ramp.elements[1].color = (0.0011, 0.0034, 0.0115, 1)
     ramp.color_ramp.elements[0].position = 0.25
     ramp.color_ramp.elements[1].position = 0.62
     links.new(coords.outputs["Generated"], split.inputs[0])
@@ -421,14 +421,22 @@ def window(m):
     links.new(ramp.outputs["Color"], glow.inputs["Color"])
     links.new(glow.outputs[0], out.inputs["Surface"])
     glow.name = "glow"
+    sky_star = glowing("star", (0.80, 0.90, 1.0), 0)
+    sky_star.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0, 0, 0, 1)
     box("sky", (-14, 30, -4.5), (14, 30.1, 3.5), sky, round=0)
+    rng = random.Random("stars")
+    for i, (across, up) in enumerate(((0.06, 0.93), (0.15, 0.71), (0.21, 0.97), (0.29, 0.84), (0.37, 0.62), (0.40, 0.94), (0.47, 0.77), (0.58, 0.90), (0.66, 0.97), (0.71, 0.81), (0.80, 0.93), (0.90, 0.88), (0.95, 0.72))):
+        # Where in the window each is seen from the camera, carried out to the sky.
+        far = 36.5 / 6.6
+        at = Vector((-0.10 + (x0 + (x1 - x0) * across + 0.10) * far, 29.9, 2.75 + (z0 + (z1 - z0) * up - 2.75) * far))
+        ball(f"star_{i}", rng.choice((0.020, 0.024, 0.034)), at, sky_star)
 
     bm = bmesh.new()
     steps = 160
     top = []
 
     def height(x):
-        return -1.42 + 0.78 * math.exp(-((x - 1.5) / 1.5) ** 2) + 0.38 * math.exp(-((x + 1.7) / 1.1) ** 2) + 0.035 * math.sin(4.1 * x) + 0.02 * math.sin(11 * x + 1)
+        return -1.74 + 0.60 * math.exp(-((x - 1.5) / 1.5) ** 2) + 0.38 * math.exp(-((x + 1.7) / 1.1) ** 2) + 0.035 * math.sin(4.1 * x) + 0.02 * math.sin(11 * x + 1)
 
     for i in range(steps + 1):
         x = -10 + 20 * i / steps
@@ -436,7 +444,7 @@ def window(m):
     for (a, b), (c, d) in zip(top, top[1:]):
         bm.faces.new((a, b, d, c))
     # Somebody lives over there.
-    for x, wide, high in ((-1.02, 0.20, 0.15), (0.62, 0.17, 0.14), (1.06, 0.24, 0.17)):
+    for x, wide, high in ((-0.80, 0.22, 0.16), (0.98, 0.18, 0.14), (1.42, 0.25, 0.18)):
         foot = min(height(x - wide / 2), height(x + wide / 2)) - 0.02
         bm.faces.new([bm.verts.new((x + a * wide, 17.9, foot + b * high)) for a, b in ((-0.5, 0), (0.5, 0), (0.5, 1), (0.62, 1), (0.06, 1.75), (-0.06, 1.75), (-0.62, 1), (-0.5, 1))])
         bm.faces.new([bm.verts.new((x + a * wide, 17.9, foot + b * high)) for a, b in ((0.22, 1.2), (0.36, 1.2), (0.36, 2.0), (0.22, 2.0))])
@@ -667,7 +675,7 @@ def fuse_box(m):
     pivot.location = (x + 0.065, -0.095, z)
     made["fuse_pivot"] = pivot
     stem = tube("fuse_stem", [(0, 0, 0), (0, -0.095, 0)], 0.011, m["steel"])
-    grip = cylinder("fuse_grip", 0.025, 0.075, (0, -0.075, 0), m["red"], edge=0.020, toward=(0, -1, 0))
+    grip = cylinder("fuse_grip", 0.031, 0.085, (0, -0.075, 0), m["red"], edge=0.020, toward=(0, -1, 0))
     for part in (stem, grip):
         part.parent = pivot
     cylinder("fuse_hub", 0.018, 0.05, (x + 0.040, -0.098, z), m["steel"], toward=(1, 0, 0))
@@ -764,12 +772,12 @@ def lights(m):
         bulb.light_linking.receiver_collection = lit
 
     shapes = {name for name, thing in made.items() if getattr(thing, "type", None) in ("MESH", "CURVE")}
-    moon = light("moon", "SUN", (0, 0, 5), 4.0, (0.55, 0.72, 1.0), angle=math.radians(0.8))
+    moon = light("moon", "SUN", (0, 0, 5), 1.3, (0.55, 0.72, 1.0), angle=math.radians(0.8))
     moon.rotation_mode = "QUATERNION"
     moon.rotation_quaternion = Vector((-0.11, -0.62, -0.77)).to_track_quat("-Z", "Y")
     # The sky outside is small in the frame, so its light comes through the window as a sheet.
     x0, x1, z0, z1 = WINDOW
-    sky = light("sky_light", "AREA", ((x0 + x1) / 2, 0.14, (z0 + z1) / 2), 4.0, (0.42, 0.62, 1.0), shape="RECTANGLE", size=x1 - x0, size_y=z1 - z0)
+    sky = light("sky_light", "AREA", ((x0 + x1) / 2, 0.14, (z0 + z1) / 2), 2.4, (0.42, 0.62, 1.0), shape="RECTANGLE", size=x1 - x0, size_y=z1 - z0)
     sky.rotation_euler = (math.radians(-90), 0, 0)
     sky.visible_camera = False
     sky.visible_glossy = False
@@ -790,11 +798,15 @@ def lights(m):
     for bulb in within:
         falls_on(bulb, shapes & made["in_fridge"])
 
-    # The hob is so near the flames that it needs dimmer ones, or it would outshine them.
-    for i in range(20):
-        a = 2 * math.pi * (i // 2) / 10
-        flame = light(f"flame_{i}", "POINT", RING + Vector((0.118 * math.cos(a), 0.118 * math.sin(a), 0.055)), (0.42, 0.05)[i % 2], (0.16, 0.42, 1.0), shadow_soft_size=0.012)
-        falls_on(flame, [name for name in shapes if (name in ("hob", "burner", "burner_dish") or name.startswith("trivet")) == bool(i % 2)])
+    # The hob is so near the flames that it needs dimmer ones, or it would outshine them, and a red pan under
+    # blue light is black, so it has whiter ones.
+    hob = {name for name in shapes if name in ("hob", "burner", "burner_dish") or name.startswith("trivet")}
+    pan = {"pan", "soup", "pan_root", "pan_grip"}
+    for i in range(10):
+        a = 2 * math.pi * i / 10
+        at = RING + Vector((0.118 * math.cos(a), 0.118 * math.sin(a), 0.055))
+        for name, names, energy, color in (("room", shapes - hob - pan, 0.42, (0.075, 0.27, 1.0)), ("hob", hob, 0.010, (0.075, 0.27, 1.0)), ("pan", pan, 0.05, (0.55, 0.42, 1.0))):
+            falls_on(light(f"flame_{name}_{i}", "POINT", at, energy, color, shadow_soft_size=0.012), names)
     light("match_light", "POINT", MATCHBOX + Vector((0.02, -0.03, 0.16)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)
     light("match_ring_light", "POINT", RING + Vector((-0.15, -0.16, 0.10)), 2.2, (1.0, 0.50, 0.16), shadow_soft_size=0.02)
 
@@ -805,7 +817,7 @@ def only(which):
         "moon": ("moon", "sky_light"),
         "lamp": ("lamp",),
         "fridge": ("fridge_light", "fridge_glow", "fridge_spill"),
-        "ring": tuple(f"flame_{i}" for i in range(20)),
+        "ring": tuple(name for name in made if name.startswith("flame_")),
         "match": ("match_light",),
         "match_ring": ("match_ring_light",),
     }[which]
@@ -814,6 +826,7 @@ def only(which):
             thing.hide_render = name not in show
     bpy.data.materials["globe"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 2.4 if which == "lamp" else 0.0
     bpy.data.materials["sky"].node_tree.nodes["glow"].inputs["Strength"].default_value = 1.0 if which == "moon" else 0.0
+    bpy.data.materials["star"].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 0.16 if which == "moon" else 0.0
 
 
 # ------------------------------------------------------------- what can move

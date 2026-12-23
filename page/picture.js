@@ -116,12 +116,12 @@ void water(inout vec3 light) {
     vec3 behind = room(uv + vec2(d * abs(d) * -.016, .004)) * .78;
     float threads = noise(vec2(d * 3.2 + 9., uv.y * 26. - now * 11.));
     float glint = pow(max(0., 1. - abs(d + .42) * 2.6), 2.) * (.55 + .9 * threads) + pow(max(0., 1. - abs(d - .55) * 4.), 2.) * .5 * threads;
-    light = mix(light, behind + byTap * (.12 + 1.15 * glint), body);
+    light = mix(light, behind + byTap * (.25 + 2.4 * glint), body);
   }
   // Where it lands it breaks white.
   vec2 land = vec2(uv.x - spout.x, (uv.y - bottom) * 1.6) / streamWidth;
   float foam = exp(-dot(land, land) * .22) * (.35 + .9 * noise(vec2(uv.x * 420., uv.y * 420. - now * 16.)));
-  light += byTap * foam * .55 * smoothstep(.1, .6, flow);
+  light += byTap * foam * .9 * smoothstep(.1, .6, flow);
 }
 
 const vec2 burner = ${point(marks.ring)};
@@ -154,15 +154,15 @@ void breath(inout vec3 light) {
   float wisps = clouds(vec2(side * 1.7 + 3., up * 3.6 - now * .55));
   wisps = smoothstep(.40, .78, wisps + .16 * noise(vec2(side * 3., up * 7. - now * .9)));
   float shape = smoothstep(-.05, .12, up) * smoothstep(1., .25, up) * exp(-side * side * mix(3.2, 1.3, up));
-  light = mix(light, byHob * mix(1.1, .35, up), clamp(wisps * shape * steam * .32, 0., 1.));
+  light = mix(light, byHob * mix(1.1, .35, up), clamp(wisps * shape * steam * .20, 0., 1.));
 }
 
 vec3 struck() {
   if (stick.z <= 0.) return vec3(0);
   vec2 p = (uv - stick.xy) * vec2(1., 1. / ASPECT);
   float dance = (noise(vec2(now * 7., 1.)) - .5) * .3;
-  float t = -p.y / .034;                                  // up the flame
-  float x = (p.x - dance * .012 * max(t, 0.)) / (.0062 * (1. - .75 * clamp(t, 0., 1.)));
+  float t = -p.y / .046;                                  // up the flame
+  float x = (p.x - dance * .012 * max(t, 0.)) / (.0080 * (1. - .75 * clamp(t, 0., 1.)));
   float body = exp(-x * x) * smoothstep(-.22, .05, t) * smoothstep(1.05, .3, t);
   float halo = .00030 / (dot(p, p) + .00035);
   return stick.z * (vec3(1.3, .62, .16) * body * 2.6 + vec3(1., .42, .10) * halo * .34);
@@ -187,13 +187,13 @@ void main() {
   // What's bright spreads a little in the eye. A flame is looked at, so the eye half gets used to it.
   vec2 toLamp = (uv - globe) * vec2(1., 1. / ASPECT), toRing = (uv - burner) * vec2(1., 1. / ASPECT);
   light += lamplight * vec3(1., .60, .27) * (.0008 / (dot(toLamp, toLamp) + .008));
-  vec3 flames = crown() * .8 + struck() * .5 + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
+  vec3 flames = crown() * .8 + struck() * .9 + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
 
   light = light * exposure + flames * pow(exposure, .3);
   vec2 rim = (uv - .5) * vec2(1., .92);
   light *= 1. - .62 * smoothstep(.16, .62, dot(rim, rim) * 1.5);
   float strongest = max(max(light.r, light.g), light.b);
-  vec3 seen = mix(light * (film(vec3(strongest)).x / max(strongest, 1e-5)), film(light), .35);
+  vec3 seen = mix(light * (film(vec3(strongest)).x / max(strongest, 1e-5)), film(light), .22);
   seen = pow(clamp(seen, 0., 1.), vec3(1. / 2.2));
   seen = mix(seen, seen * seen * (3. - 2. * seen), .22);
   seen += (hash(gl_FragCoord.xy + fract(now) * 61.) + hash(gl_FragCoord.yx + 17.3 + fract(now) * 37.) - 1.) / 210.;
