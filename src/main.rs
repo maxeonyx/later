@@ -50,7 +50,7 @@ fn later() -> Result<(), String> {
         if ran.world.printed.contains(&at) {
             println!("{said}");
         } else {
-            println!("{:6.1}s  {said}", *time as f64 / 1e6);
+            eprintln!("{:6.1}s  {said}", *time as f64 / 1e6);
         }
     }
     let mut trouble = left(&ran.world);

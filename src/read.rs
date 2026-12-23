@@ -368,15 +368,23 @@ impl Reader {
     /// Statements up to `close`, which is left for the caller. In a function's body, something flows in at the start.
     fn statements(&mut self, close: &str, flows: bool) -> Read<Vec<Statement>> {
         let known = self.names.len();
-        let mut statements = Vec::new();
+        let mut statements: Vec<Statement> = Vec::new();
         loop {
-            while self.skip_sign(";") {}
+            let end = self.peek().span;
+            let mut dropped = false;
+            while self.skip_sign(";") {
+                dropped = true;
+            }
             let done = match &self.peek().what {
                 What::End => true,
                 What::Sign(sign) => *sign == close,
                 _ => false,
             };
             if done {
+                // With a `;` after it, the last value's left behind too.
+                if dropped && statements.last().is_some_and(|last| matches!(last.does, Does::Expr(_))) {
+                    statements.push(Statement { span: end, does: Does::Expr(Rc::new(Expr { span: end, kind: Kind::Nil })) });
+                }
                 break;
             }
             let from = self.peek().span;
@@ -634,6 +642,8 @@ impl Reader {
                     self.arguments(&mut parts)?;
                     self.act(from, Act::Call { flows: true }, parts)
                 }
+                // At the start of a line `-x` is a value, as `-1` is, and `- x` goes on from the line before.
+                What::Sign("-") if token.new_line && !self.tokens[self.at + 1].spaced => break,
                 What::Sign(sign) => match operator(sign) {
                     Some(operator) => {
                         self.next();
@@ -688,6 +698,7 @@ impl Reader {
     fn head(&mut self, flows: bool) -> Read<Rc<Expr>> {
         let token = self.peek().clone();
         let acts = match &token.what {
+            What::Sign("-") => self.tokens[self.at + 1].spaced,
             What::Sign(sign) => operator(sign).is_some() || matches!(*sign, "?" | ".["),
             What::Word(word) => matches!(&**word, "as" | "await" | "and" | "or"),
             _ => false,
@@ -854,8 +865,9 @@ impl Reader {
             Kind::Nil
         };
         let mut parts = vec![Rc::new(Expr { span: from, kind })];
-        if self.arguments(&mut parts)? {
-            return Ok(self.act(from, Act::Call { flows: false }, parts));
+        // What a call comes to can be called straight away: `f(1)(2)`.
+        while self.arguments(&mut parts)? {
+            parts = vec![self.act(from, Act::Call { flows: false }, parts)];
         }
         Ok(parts.remove(0))
     }

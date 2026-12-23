@@ -23,6 +23,8 @@ const DEEPEST: usize = 40;
 enum Kind {
     /// Nothing that has to be dealt with, and nothing it knows more about.
     Plain,
+    /// Certainly true or false.
+    Truth,
     /// It went wrong, and nobody's touched it yet.
     Err,
     /// Something that's always there, like `tap`.
@@ -174,6 +176,9 @@ pub fn check(program: &Program) -> Result<(), Vec<Fault>> {
     let paths = check.block(&program.body, &env, &State::default(), &mut ways, None);
     for path in paths {
         check.unawaited(&path.kind);
+        for place in places(&path.kind) {
+            check.trouble.leak(place.kind, place.at, Way::Ended, place.at);
+        }
         ways.add(Way::Ended, path.state, program.body.span);
     }
     check.all_in(&ways);
@@ -399,7 +404,8 @@ impl Check {
     fn expr(&mut self, expr: &Rc<Expr>, env: &Env<Kind>, state: &State, ways: &mut Ways) -> Vec<Path> {
         let path = |kind| vec![Path { kind, state: state.clone(), env: env.clone() }];
         match &expr.kind {
-            Tree::Nil | Tree::Bool(_) | Tree::Int(_) | Tree::Text(_) => path(Kind::Plain),
+            Tree::Bool(_) => path(Kind::Truth),
+            Tree::Nil | Tree::Int(_) | Tree::Text(_) => path(Kind::Plain),
             Tree::Word(name) => path(Kind::Word(name.clone())),
             Tree::Thing(name) => path(words::THINGS.iter().find(|thing| ***thing == **name).map_or(Kind::Plain, |thing| Kind::Thing(thing))),
             Tree::Name(name) => {
@@ -444,7 +450,7 @@ impl Check {
                 let mut after = BTreeSet::new();
                 for path in self.touch(cond, env, state, ways) {
                     self.plain(&path.kind, cond.span);
-                    if !is_truth(cond) {
+                    if path.kind != Kind::Truth {
                         ways.add(Way::Failed, path.state.clone(), cond.span);
                     }
                     after.extend(self.block(then, &path.env, &path.state, ways, None));
@@ -590,20 +596,22 @@ impl Check {
     fn act(&mut self, act: &Act, span: Span, parts: &[Rc<Expr>], mut got: Vec<Kind>, state: &State, env: &Env<Kind>, ways: &mut Ways) -> Vec<Path> {
         let path = |kind| Path { kind, state: state.clone(), env: env.clone() };
         let part = |at: usize| parts.get(at).map_or(span, |part| part.span);
-        let plain = |check: &mut Check, can_fail: bool, ways: &mut Ways| {
+        let plain = |check: &mut Check, comes_to: Kind, can_fail: bool, ways: &mut Ways| {
             for (at, kind) in got.iter().enumerate() {
                 check.plain(kind, part(at));
             }
             if can_fail {
                 ways.add(Way::Failed, state.clone(), span);
             }
-            vec![path(Kind::Plain)]
+            vec![path(comes_to)]
         };
         match act {
-            Act::Operate(Operator::Equal | Operator::Unequal) | Act::Join => plain(self, false, ways),
-            Act::Not => plain(self, !is_truth(&parts[0]), ways),
-            Act::List(spread) => plain(self, spread.contains(&true), ways),
-            Act::Operate(_) | Act::Negate | Act::Index => plain(self, true, ways),
+            Act::Operate(Operator::Equal | Operator::Unequal) => plain(self, Kind::Truth, false, ways),
+            Act::Operate(Operator::Less | Operator::More | Operator::AtMost | Operator::AtLeast) => plain(self, Kind::Truth, true, ways),
+            Act::Not => plain(self, Kind::Truth, got[0] != Kind::Truth, ways),
+            Act::Join => plain(self, Kind::Plain, false, ways),
+            Act::List(spread) => plain(self, Kind::Plain, spread.contains(&true), ways),
+            Act::Operate(_) | Act::Negate | Act::Index => plain(self, Kind::Plain, true, ways),
             Act::Try => vec![path(got.remove(0))],
             Act::As(name) => {
                 let kind = got.remove(0);
@@ -839,7 +847,7 @@ impl Check {
     /// From here on the check loses sight of this, so there can't be anything to deal with in it.
     fn plain(&mut self, kind: &Kind, span: Span) {
         match kind {
-            Kind::Plain | Kind::Err | Kind::Thing(_) => {}
+            Kind::Plain | Kind::Truth | Kind::Err | Kind::Thing(_) => {}
             Kind::Held(place) => {
                 let message = format!("The {} has to be dealt with, so I can't lose sight of it in here.", place.kind);
                 self.trouble.faults.insert(Fault::new(span, message).from(place.at));
@@ -930,16 +938,4 @@ fn fresh(state: &State, kind: &'static str, at: Span) -> Place {
 fn matters(name: &str) -> bool {
     let mut meanings = words::WORDS.iter().filter(|word| word.name == name);
     meanings.any(|word| word.leaves == Leaves::Out || word.gives.is_some() || word.takes.is_some())
-}
-
-/// Is this always true or false?
-fn is_truth(expr: &Expr) -> bool {
-    use Operator::*;
-    match &expr.kind {
-        Tree::Bool(_) | Tree::Act(Act::Not | Act::Operate(Equal | Unequal | Less | More | AtMost | AtLeast), _) => true,
-        Tree::If { then, otherwise: Some(otherwise), .. } => [then, otherwise].iter().all(|block| {
-            matches!(block.statements.last().map(|statement| &statement.does), Some(Does::Expr(last)) if is_truth(last))
-        }),
-        _ => false,
-    }
 }

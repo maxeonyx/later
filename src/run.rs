@@ -120,8 +120,11 @@ enum Frame {
     If { then: Rc<Block>, otherwise: Option<Rc<Block>>, here: Here, span: Span },
     Act { expr: Rc<Expr>, got: Vec<Value>, here: Here },
     /// `all` or `race`, and what each child came back with.
-    Together { children: Children, first: usize, results: Vec<Option<Value>>, race: bool },
+    Together { children: Children, first: usize, results: Vec<Option<Value>>, race: Option<Race> },
 }
+
+/// The tasks in a race. The first to finish stops the rest.
+type Race = Vec<usize>;
 
 impl Frame {
     fn children(&mut self) -> Option<&mut Children> {
@@ -526,12 +529,19 @@ impl Machine {
         if let End::Failed(failure) = &end {
             children.failed(failure);
         }
+        let mut losers = Race::new();
         if let (Frame::Together { children, first, results, race }, End::Done(value)) = (frame, end) {
             // The first of a race stops the others. Any of them that finishes anyway is too late.
-            if !(*race && results.iter().any(Option::is_some)) {
+            if race.is_none() || results.iter().all(Option::is_none) {
                 results[id - *first] = Some(value);
             }
-            children.stopped |= *race;
+            children.stopped |= race.is_some();
+            losers = race.as_mut().map(std::mem::take).unwrap_or_default();
+        }
+        for loser in losers {
+            if let Some(loser) = self.tasks.get_mut(&loser) {
+                loser.stopped = true;
+            }
         }
         self.join(task.parent);
         self.spread();
@@ -557,7 +567,7 @@ impl Machine {
                 let winner = results.iter().flatten().next().cloned();
                 let next = match (children.failure, winner) {
                     (Some(failure), _) => Next::Leave(Exit::Failed(failure)),
-                    (None, Some(winner)) if race => Next::Give(winner),
+                    (None, Some(winner)) if race.is_some() => Next::Give(winner),
                     _ if results.iter().any(Option::is_none) => Next::Leave(Exit::Stopped),
                     _ => Next::Give(Value::List(Rc::new(results.into_iter().flatten().collect()))),
                 };
@@ -619,17 +629,25 @@ impl Machine {
                 Value::Int(value) if value != i64::MIN => give(Value::Int(-value)),
                 ref other => fail(task, span, format!("I can't take {} away from 0.", other.sort())),
             },
-            Act::Index => match (&got[0], &got[1]) {
-                (Value::List(items), Value::Int(at)) => {
-                    let from_end = if *at < 0 { items.len() as i64 } else { 0 };
-                    let found = at.checked_add(from_end).and_then(|at| usize::try_from(at).ok()).and_then(|at| items.get(at));
-                    match found {
-                        Some(value) => give(value.clone()),
-                        None => fail(task, span, format!("There's no {at} in a list of {}.", items.len())),
-                    }
+            Act::Index => {
+                let (count, Value::Int(at)) = (count(&got[0]), &got[1]) else {
+                    return fail(task, span, format!("I can't look up {} in {}.", got[1].sort(), got[0].sort()));
+                };
+                let Some(count) = count else {
+                    return fail(task, span, format!("I can't look inside {}.", got[0].sort()));
+                };
+                let from_end = if *at < 0 { count as i64 } else { 0 };
+                let found = at.checked_add(from_end).and_then(|at| usize::try_from(at).ok());
+                let value = found.and_then(|at| match &got[0] {
+                    Value::List(items) => items.get(at).cloned(),
+                    Value::Text(text) => text.chars().nth(at).map(|letter| Value::Text(letter.to_string().into())),
+                    _ => None,
+                });
+                match value {
+                    Some(value) => give(value),
+                    None => fail(task, span, format!("There's no {at} in {} of {count}.", got[0].sort())),
                 }
-                (from, at) => fail(task, span, format!("I can't look up {} in {}.", at.sort(), from.sort())),
-            },
+            }
             Act::List(spread) => {
                 let mut items = Vec::new();
                 for (value, spread) in got.into_iter().zip(spread) {
@@ -685,6 +703,8 @@ impl Machine {
     fn together(&mut self, task: &mut Task, items: &Rc<Vec<Value>>, race: bool, span: Span) -> State {
         let depth = task.frames.len();
         let children = Children { here: items.len(), ..Children::default() };
+        let tasks = || items.iter().filter_map(|item| if let Value::Task(handle) = item { Some(handle.id) } else { None }).collect();
+        let race = race.then(tasks);
         task.frames.push(Frame::Together { children, first: self.count, results: vec![None; items.len()], race });
         for item in items.iter() {
             let await_it = Rc::new(Expr { span, kind: Kind::Act(Act::Await, vec![Rc::new(Expr { span, kind: Kind::Nil })]) });
@@ -763,6 +783,27 @@ impl Machine {
         }
     }
 
+    /// A call that's the last thing a function does takes its place, so going round this way never gets deeper.
+    fn make_way(&mut self, task: &mut Task) {
+        let finished = |frame: &&Frame| match frame {
+            Frame::Block { block, next, undo, children: None, .. } => {
+                *next == block.statements.len() && undo.is_empty() && matches!(block.statements[*next - 1].does, Does::Expr(_))
+            }
+            _ => false,
+        };
+        let blocks = task.frames.iter().rev().take_while(finished).count();
+        let under = task.frames.len() - blocks;
+        if blocks == 0 || !matches!(task.frames[..under].last(), Some(Frame::Call { .. })) {
+            return;
+        }
+        while task.frames.len() >= under {
+            if let Some(Frame::Block { block, .. }) = task.frames.pop() {
+                let id = task.handle.id;
+                self.tell(block.span, |span| Event::Out { task: id, span });
+            }
+        }
+    }
+
     fn call(&mut self, task: &mut Task, closure: &Closure, mut args: Vec<Value>, span: Span) -> State {
         let params = &closure.function.params;
         let flowing = if args.len() == params.len() + 1 { Some(args.remove(0)) } else { None };
@@ -774,6 +815,7 @@ impl Machine {
         for (param, value) in params.iter().zip(args) {
             env = env.fixed(param, value);
         }
+        self.make_way(task);
         task.frames.push(Frame::Call { span });
         self.enter(task, closure.function.body.clone(), env, None)
     }
@@ -814,10 +856,18 @@ enum Built {
     Cancel(Rc<Handle>),
 }
 
+/// How many things a list has in it, or letters some text has.
+fn count(value: &Value) -> Option<usize> {
+    match value {
+        Value::List(items) => Some(items.len()),
+        Value::Text(text) => Some(text.chars().count()),
+        _ => None,
+    }
+}
+
 fn built_in(name: &str, args: &mut Vec<Value>) -> Result<Built, String> {
     let value = match (name, &args[..]) {
-        ("len", [Value::List(items)]) => Value::Int(items.len() as i64),
-        ("len", [Value::Text(text)]) => Value::Int(text.chars().count() as i64),
+        ("len", [value]) if count(value).is_some() => Value::Int(count(value).unwrap_or(0) as i64),
         ("append", [Value::List(_), _]) => {
             let item = args.pop().expect("there are two");
             let Some(Value::List(mut items)) = args.pop() else { unreachable!("it was a list just now") };
