@@ -214,10 +214,11 @@ function under(x, y) {
   const px = 0.5 + (x - 0.5) * wide, py = 0.5 + (y - 0.5) * high
   // A thumb is wider than a tap.
   const thumb = 22 / stage.clientWidth * wide
-  return ['tap', 'ring', 'fuse', 'fridge'].find(name => {
+  const at = ['tap', 'ring', 'hob', 'fuse', 'fridge'].find(name => {
     const [x0, y0, x1, y1] = places[name]
     return px > x0 - thumb && px < x1 + thumb && py > y0 - thumb && py < y1 + thumb
   })
+  return at === 'hob' ? 'ring' : at
 }
 
 const hands = new Map()

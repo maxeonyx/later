@@ -20,7 +20,7 @@ const opened = source => source.replace(/^import .*\n|^export /gm, '')
 
 const parts = {
   STYLE: text('page/page.css'),
-  SCRIPT: [...['interpreter', 'house', 'visit', 'moments', 'text', 'kitchen/layout', 'picture', 'hill', 'sound'].map(closed), opened(text('page/page.js'))].join('\n'),
+  SCRIPT: [...['interpreter', 'house', 'visit', 'moments', 'text', 'strike', 'kitchen/layout', 'picture', 'hill', 'sound'].map(closed), `{\n${opened(text('page/page.js'))}}`].join('\n'),
   IMAGES: JSON.stringify(Object.fromEntries(names.map(name => [name, `data:image/webp;base64,${base64(`page/kitchen/${name}.webp`)}`]))),
   KITCHEN: text('page/kitchen.later'),
   WASM: base64(`target/${target}/release/later.wasm`),

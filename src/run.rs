@@ -28,7 +28,7 @@ pub enum Event {
     Say { id: u32, to: Option<Thing>, word: &'static Word, args: Vec<String>, taking: Option<u32> },
     /// Never mind `id`. Don't answer it.
     Forget { id: u32 },
-    /// This task has got to this line.
+    /// This task has got to this statement, or to a nursery's `}`, where it waits for its children.
     At { task: usize, span: Span },
     /// This task is on its way out, and has come back up to this `defer` or `with`.
     Back { task: usize, span: Span },
@@ -447,7 +447,7 @@ impl Machine {
     /// The only way out of a block: its children first, and then everything it put off, last to first.
     fn leave_block(&mut self, task: &mut Task, mut exit: Exit) -> State {
         let id = task.handle.id;
-        if let Some(Frame::Block { children: Some(children), leaving, .. }) = task.frames.last_mut()
+        if let Some(Frame::Block { block, children: Some(children), leaving, .. }) = task.frames.last_mut()
             && !children.closed
         {
             match &exit {
@@ -457,6 +457,8 @@ impl Machine {
             }
             if children.here > 0 {
                 *leaving = Some(exit);
+                let brace = Span { start: block.span.end - 1, end: block.span.end };
+                self.tell(brace, |span| Event::At { task: id, span });
                 return State::Waiting(For::Children);
             }
             children.closed = true;

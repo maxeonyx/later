@@ -53,7 +53,9 @@ export class Lit {
     } else if (is === 'back') {
       const around = this.#tokens.findLast(token => token.text === '{' && token.start < start && token.pair?.start >= end)
       this.#show(this.#between(end, around ? around.pair.start : Infinity), '')
-      this.#show(this.#between(start, end).filter(token => token.depth === (around ? around.depth + 1 : 0)), 'now')
+      const here = this.#between(start, end).filter(token => token.depth === (around ? around.depth + 1 : 0))
+      this.#show(here, 'now')
+      this.#at.set(task, here)
     } else {
       const line = this.#tokens.findLast(token => token.end <= start && token.text.includes('\n'))
       this.#show(this.#between(line ? line.end : 0, end), '')

@@ -15,7 +15,7 @@ const WORDS = {
   'matchbox strike': { act: (house, { id }) => { house.matches.set(id, { at: 0, lit: 0, for: 0, out: false, taken: false }) } },
   'flame blow-out': { act: (house, { to }) => { house.matches.get(to.id).out = true } },
   'ring light': { act: (house, { taking }) => { house.ring.on = true; house.matches.get(taking).taken = true } },
-  'ring off': { act: house => { house.ring.on = false }, until: house => house.ring.flame === 0 },
+  'ring off': { act: house => { house.ring.on = false }, until: house => house.ring.flame === 0 && ![...house.matches.values()].some(match => match.taken) },
   'kettle fill': { until: house => house.water === 1 },
   'soup warm': { until: house => house.soup === 1 },
   'milk find': { until: house => house.milk === 1 },
@@ -101,12 +101,13 @@ export class House {
 
   #matches(dt) {
     for (const [id, match] of this.matches) {
+      if (match.taken && !this.ring.on) match.out = true
       match.lit = toward(match.lit, match.out ? 0 : 1, dt / 0.3)
       if (match.out && match.lit === 0) this.matches.delete(id)
       if (!match.taken || match.lit < 1) continue
       match.at = toward(match.at, 1, dt / 0.7)
       if (match.at === 1) {
-        this.ring.caught = this.ring.on
+        this.ring.caught = true
         match.out = true
       }
     }
