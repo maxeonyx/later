@@ -1,11 +1,12 @@
 // What you hear. It listens to the house, never to the program, so whatever's left on goes on sounding.
 
 /**
- * Works out every sound, which takes a moment, and gives back a function that puts them together in an AudioContext, which doesn't.
+ * Works out every sound, a little at a time, and gives back a function that puts them together in an AudioContext, which is quick.
  * It's apart from `sound` so that a run can be recorded as well as played.
  */
-export function soundscape() {
-  const RATE = 48000
+export async function soundscape() {
+  const RATE = 24000 // Nothing here is higher than half of it.
+  const OUT = 48000 // What `context` has to run at.
   const clamp = x => Math.min(1, Math.max(0, x))
   const mix = (a, b, t) => a + (b - a) * t
   const between = (a, b) => mix(a, b, Math.random())
@@ -25,8 +26,11 @@ export function soundscape() {
   }
   /** Takes the edge off what goes through it. The cutoff can move. */
   function soft(rate = RATE) {
-    let y = 0
-    return (x, cutoff) => { y += (1 - Math.exp(-2 * Math.PI * cutoff / rate)) * (x - y); return y }
+    let y = 0, was, part
+    return (x, cutoff) => {
+      if (cutoff !== was) part = 1 - Math.exp(-2 * Math.PI * (was = cutoff) / rate)
+      return y += part * (x - y)
+    }
   }
   /** Something struck at `from`: each part of its ring has a pitch, a loudness and how long it lasts. */
   const struck = (from, parts) => t => {
@@ -40,44 +44,73 @@ export function soundscape() {
   const swell = (t, rise, fall) => t < 0 ? 0 : Math.min(1, t / rise) * Math.exp(-Math.max(0, t - rise) / fall)
 
   /** Writes little sounds round and round a loop, so it has no seam. */
-  function scatter(seconds, rate, sounds) {
-    const samples = new Float32Array(Math.round(seconds * rate))
+  function scatter(seconds, sounds) {
+    const samples = new Float32Array(Math.round(seconds * RATE))
     for (const { from, lasts, wave } of sounds) {
-      for (let i = 0; i < lasts * rate; i++) samples[(Math.round(from * rate) + i) % samples.length] += wave(i / rate)
+      for (let i = 0; i < lasts * RATE; i++) samples[(Math.round(from * RATE) + i) % samples.length] += wave(i / RATE)
     }
     let i = 0
-    return make(seconds, () => samples[i++], rate)
+    return make(seconds, () => samples[i++])
   }
 
-  const NOISE = make(3.1, hiss)
-  /** The unsteadiness in things: slow and random, either side of 0. Its ends meet. */
-  const UNSTEADY = (() => {
-    const waves = Array.from({ length: 24 }, (_, i) => ({ turns: 3 + 2 * i, at: between(0, 7) }))
-    return make(2.3, t => waves.reduce((sum, wave) => sum + Math.sin(2 * Math.PI * wave.turns * t / 2.3 + wave.at), 0), 8000)
-  })()
+  /** Where a sound happens: every reflection of a room, or of a valley. */
+  function echo(seconds, bright) {
+    const buffer = new AudioBuffer({ length: seconds * OUT, sampleRate: OUT, numberOfChannels: 2 })
+    for (const channel of [0, 1]) {
+      const samples = buffer.getChannelData(channel), dull = soft(OUT)
+      let cutoff, loud
+      for (let i = 0; i < samples.length; i++) {
+        if (i % 64 === 0) {
+          const t = i / samples.length
+          cutoff = bright * Math.exp(-2.2 * t)
+          loud = Math.min(1, t * 60) * (1 - t) * Math.exp(-5.5 * t)
+        }
+        samples[i] = loud * dull(hiss(), cutoff)
+      }
+    }
+    return buffer
+  }
 
-  const KNOCKS = {
-    on: make(0.16, together(
+  /** Each cricket keeps its own time, and comes round a whole number of times. */
+  const crickets = (seconds, each) => scatter(seconds, each.flatMap(({ pitch, chirps, pulses, loud }) => {
+    const start = between(0, seconds)
+    return Array.from({ length: chirps * pulses }, (_, i) => ({
+      from: start + Math.floor(i / pulses) * seconds / chirps + (i % pulses) * 0.029,
+      lasts: 0.02,
+      wave: t => loud * (0.6 + 0.4 * (i % pulses) / pulses) * Math.sin(2 * Math.PI * pitch * t) * Math.sin(Math.PI * t / 0.02) ** 2,
+    }))
+  }))
+
+  const WORK = {
+    noise: () => make(3.1, hiss),
+    // The unsteadiness in things: slow and random, either side of 0. Its ends meet.
+    unsteady: () => {
+      const waves = Array.from({ length: 16 }, (_, i) => ({ turns: 3 + 3 * i, at: between(0, 7) }))
+      return make(0.8, t => waves.reduce((sum, wave) => sum + Math.sin(2 * Math.PI * wave.turns * t / 0.8 + wave.at), 0), 8000)
+    },
+    room: () => echo(0.32, 5200),
+    valley: () => echo(2.4, 3800),
+    on: () => make(0.16, together(
       struck(0, [[2450, 0.2, 0.004], [3900, 0.12, 0.003]]), scrape(0, 0.16, 0.0012),
       struck(0.023, [[165, 0.75, 0.024], [640, 0.5, 0.013], [1380, 0.42, 0.008], [2950, 0.2, 0.005]]), scrape(0.023, 0.4, 0.0018))),
-    off: make(0.18, together(
+    off: () => make(0.18, together(
       struck(0, [[128, 0.85, 0.03], [505, 0.55, 0.016], [1090, 0.36, 0.009], [2300, 0.14, 0.005]]), scrape(0, 0.32, 0.002),
       struck(0.016, [[1900, 0.14, 0.004], [3300, 0.07, 0.003]]))),
-    knob: make(0.05, together(struck(0, [[1700, 0.6, 0.004], [820, 0.5, 0.006]]), scrape(0, 0.3, 0.001))),
-    pop: make(0.12, together(struck(0, [[190, 1, 0.018], [92, 0.6, 0.03]]), scrape(0, 0.18, 0.004))),
+    knob: () => make(0.05, together(struck(0, [[1700, 0.6, 0.004], [820, 0.5, 0.006]]), scrape(0, 0.3, 0.001))),
+    pop: () => make(0.12, together(struck(0, [[190, 1, 0.018], [92, 0.6, 0.03]]), scrape(0, 0.18, 0.004))),
     // The door's weight, then the bottles in it.
-    shut: (() => {
+    shut: () => {
       const rubber = soft()
       const thump = struck(0.012, [[72, 1, 0.075], [118, 0.6, 0.05], [196, 0.22, 0.03]])
       const bottles = together(struck(0.034, [[2310, 0.05, 0.05], [3480, 0.03, 0.03]]), struck(0.081, [[2740, 0.035, 0.05], [4120, 0.016, 0.03]]), struck(0.117, [[2310, 0.016, 0.04]]))
       return make(0.5, t => thump(t) + rubber(hiss(), 420) * 2.6 * swell(t, 0.014, 0.03) + bottles(t))
-    })(),
-    unseal: (() => {
+    },
+    unseal: () => {
       const rubber = soft()
       const bottles = together(struck(0.1, [[2740, 0.1, 0.05], [4120, 0.05, 0.03]]), struck(0.16, [[2310, 0.07, 0.05]]))
       return make(0.4, t => rubber(hiss(), 260 + 2600 * clamp(t / 0.07)) * swell(t, 0.05, 0.022) + struck(0.045, [[104, 0.35, 0.03]])(t) + bottles(t))
-    })(),
-    strike: (() => {
+    },
+    strike: () => {
       const head = soft(), tip = soft(), body = soft()
       let grit = 0
       return make(1.1, t => {
@@ -86,17 +119,17 @@ export function soundscape() {
         const flare = body(hiss(), 500 + 2600 * Math.exp(-Math.max(0, t - 0.13) / 0.09))
         return scratch * grit * 0.5 * (t < 0.13 ? 0.4 + t / 0.2 : Math.exp(-(t - 0.13) / 0.012)) + flare * 1.5 * swell(t - 0.1, 0.05, 0.2)
       })
-    })(),
-    catches: (() => {
+    },
+    catches: () => {
       const breath = soft(), again = soft()
       return make(0.8, t => {
-        const cutoff = 140 + 620 * swell(t, 0.06, 0.09)
+        const cutoff = 140 + 900 * swell(t, 0.06, 0.09)
         return again(breath(hiss(), cutoff), cutoff) * 5 * swell(t, 0.045, 0.1) + 0.5 * Math.sin(2 * Math.PI * (52 * t + 1.9 * (1 - Math.exp(-t / 0.05)))) * swell(t, 0.03, 0.09)
       })
-    })(),
-    drip: make(0.14, t => Math.sin(2 * Math.PI * (620 * t + 2600 * t * t)) * swell(t, 0.002, 0.021)),
+    },
+    drip: () => make(0.14, t => Math.sin(2 * Math.PI * (620 * t + 2600 * t * t)) * swell(t, 0.002, 0.021)),
     // Two notes, the second lower, from the other side of the valley.
-    ruru: (() => {
+    ruru: () => {
       const breath = soft()
       let turn = 0
       const hoot = (t, from, lasts) => Math.sin(Math.PI * clamp((t - from) / lasts)) ** 0.7
@@ -106,51 +139,31 @@ export function soundscape() {
         const loud = second ? hoot(t, 0.38, 0.5) : 0.8 * hoot(t, 0, 0.27)
         return loud * (Math.sin(2 * Math.PI * turn) + 0.09 * Math.sin(4 * Math.PI * turn) + 0.03 * Math.sin(6 * Math.PI * turn) + 0.12 * breath(hiss(), 900))
       })
-    })(),
+    },
     // One small house. Its pitch is G, and the others are found by playing it slower or faster.
-    house: make(1.6, t => Math.min(1, t / 0.005) * (Math.sin(2 * Math.PI * 784 * t) * Math.exp(-t / 0.26) + 0.22 * Math.sin(2 * Math.PI * 1568 * t) * Math.exp(-t / 0.09) + 0.05 * Math.sin(2 * Math.PI * 3140 * t) * Math.exp(-t / 0.03))),
+    house: () => make(1.6, t => Math.min(1, t / 0.005) * (Math.sin(2 * Math.PI * 784 * t) * Math.exp(-t / 0.26) + 0.22 * Math.sin(2 * Math.PI * 1568 * t) * Math.exp(-t / 0.09) + 0.05 * Math.sin(2 * Math.PI * 3140 * t) * Math.exp(-t / 0.03))),
+    simmer: () => scatter(5.3, Array.from({ length: 120 }, () => {
+      const pitch = between(150, 430), loud = Math.random() ** 2, lasts = between(0.012, 0.035)
+      return { from: between(0, 5.3), lasts: 0.12, wave: t => loud * Math.sin(2 * Math.PI * (pitch * t + pitch * 5 * t * t)) * swell(t, 0.004, lasts) }
+    })),
+    near: () => crickets(7.3, [{ pitch: 4380, chirps: 13, pulses: 3, loud: 1 }, { pitch: 4710, chirps: 9, pulses: 4, loud: 0.3 }]),
+    far: () => crickets(5.9, [{ pitch: 4550, chirps: 8, pulses: 3, loud: 0.6 }, { pitch: 5040, chirps: 13, pulses: 2, loud: 0.22 }]),
+  }
+  const made = {}
+  for (const [name, work] of Object.entries(WORK)) {
+    made[name] = work()
+    await new Promise(rested => setTimeout(rested))
   }
 
-  const SIMMER = scatter(5.3, 24000, Array.from({ length: 120 }, () => {
-    const pitch = between(150, 430), loud = Math.random() ** 2, lasts = between(0.012, 0.035)
-    return { from: between(0, 5.3), lasts: 0.2, wave: t => loud * Math.sin(2 * Math.PI * (pitch * t + pitch * 5 * t * t)) * swell(t, 0.004, lasts) }
-  }))
-  /** Each cricket keeps its own time, and comes round a whole number of times. */
-  const crickets = (seconds, each) => scatter(seconds, 24000, each.flatMap(({ pitch, chirps, pulses, loud }) => {
-    const start = between(0, seconds)
-    return Array.from({ length: chirps * pulses }, (_, i) => ({
-      from: start + Math.floor(i / pulses) * seconds / chirps + (i % pulses) * 0.029,
-      lasts: 0.02,
-      wave: t => loud * (0.6 + 0.4 * (i % pulses) / pulses) * Math.sin(2 * Math.PI * pitch * t) * Math.sin(Math.PI * t / 0.02) ** 2,
-    }))
-  }))
-
-  const CRICKETS = [
-    crickets(7.3, [{ pitch: 4380, chirps: 13, pulses: 3, loud: 1 }, { pitch: 4710, chirps: 9, pulses: 4, loud: 0.3 }]),
-    crickets(5.9, [{ pitch: 4550, chirps: 8, pulses: 3, loud: 0.6 }, { pitch: 5040, chirps: 13, pulses: 2, loud: 0.22 }]),
-  ]
-
   return function within(context) {
-    function node(made, to, settings = {}) {
-      for (const [name, value] of Object.entries(settings)) made[name] instanceof AudioParam ? made[name].value = value : made[name] = value
-      if (to) made.connect(to)
-      return made
+    function node(it, to, settings = {}) {
+      for (const [name, value] of Object.entries(settings)) it[name] instanceof AudioParam ? it[name].value = value : it[name] = value
+      if (to) it.connect(to)
+      return it
     }
     const gain = (to, value = 0) => node(context.createGain(), to, { gain: value })
     const filter = (to, type, frequency, Q = 0.7) => node(context.createBiquadFilter(), to, { type, frequency, Q })
     const side = (to, pan) => node(context.createStereoPanner(), to, { pan })
-    /** Where a sound happens: every reflection of a room, or of a valley. */
-    function space(to, seconds, bright) {
-      const echo = context.createBuffer(2, Math.round(seconds * context.sampleRate), context.sampleRate)
-      for (const channel of [0, 1]) {
-        const samples = echo.getChannelData(channel), dull = soft()
-        for (let i = 0; i < samples.length; i++) {
-          const t = i / samples.length
-          samples[i] = dull(hiss(), bright * Math.exp(-2.2 * t)) * Math.min(1, t * 60) * (1 - t) * Math.exp(-5.5 * t)
-        }
-      }
-      return node(context.createConvolver(), to, { buffer: echo })
-    }
     function loop(buffer, rate, ...to) {
       const source = node(context.createBufferSource(), null, { buffer, loop: true, playbackRate: rate })
       for (const each of to) source.connect(each)
@@ -172,7 +185,8 @@ export function soundscape() {
 
     const all = node(context.createDynamicsCompressor(), null, { threshold: -20, knee: 18, ratio: 3, attack: 0.004, release: 0.22 })
     const kitchen = gain(all, 1), outside = filter(all, 'lowpass', 3200)
-    const room = gain(space(kitchen, 0.32, 5200), 0.5), valley = gain(space(outside, 2.6, 3800), 0.9)
+    const room = gain(node(context.createConvolver(), kitchen, { buffer: made.room }), 0.5)
+    const valley = gain(node(context.createConvolver(), outside, { buffer: made.valley }), 0.9)
     const spot = pan => { const at = side(kitchen, pan); at.connect(room); return at }
     const at = { switch: spot(0.3), tap: spot(0.08), fridge: spot(-0.45), ring: spot(0.45) }
 
@@ -180,14 +194,14 @@ export function soundscape() {
     const stream = gain(at.tap, 1)
     const jet = gain(stream), empty = gain(stream), sings = gain(stream)
     const air = filter(sings, 'bandpass', 430, 4), overtone = filter(gain(sings, 0.5), 'bandpass', 1290, 6)
-    loop(UNSTEADY, 1, gain(stream.gain, 0.34))
+    loop(made.unsteady, 0.35, gain(stream.gain, 0.34))
 
     const jets = gain(at.ring), roar = gain(at.ring), soup = gain(filter(at.ring, 'lowpass', 900))
     const match = gain(at.ring), flicker = gain(match, 0.6)
-    loop(UNSTEADY, 0.7, gain(flicker.gain, 0.4))
-    loop(SIMMER, 1, soup)
+    loop(made.unsteady, 0.25, gain(flicker.gain, 0.4))
+    loop(made.simmer, 1, soup)
 
-    loop(NOISE, 1,
+    loop(made.noise, 1,
       filter(filter(jet, 'lowpass', 5200), 'highpass', 1500), filter(empty, 'bandpass', 1130, 16), air, overtone,
       filter(filter(jets, 'lowpass', 4800), 'highpass', 900), filter(roar, 'bandpass', 210, 0.8), filter(flicker, 'bandpass', 620, 0.6))
 
@@ -200,10 +214,10 @@ export function soundscape() {
 
     const night = gain(outside), wind = gain(filter(night, 'lowpass', 520), 0.09)
     night.connect(gain(valley, 0.25))
-    loop(CRICKETS[0], 1, side(gain(night, 0.105), -0.6))
-    loop(CRICKETS[1], 1, side(gain(night, 0.09), 0.55))
-    loop(NOISE, 0.9, filter(wind, 'bandpass', 260, 0.6))
-    loop(UNSTEADY, 0.035, gain(wind.gain, 0.08))
+    loop(made.near, 1, side(gain(night, 0.105), -0.6))
+    loop(made.far, 1, side(gain(night, 0.09), 0.55))
+    loop(made.noise, 0.9, filter(wind, 'bandpass', 260, 0.6))
+    loop(made.unsteady, 0.012, gain(wind.gain, 0.08))
 
     const move = {
       kitchen: moves(kitchen.gain), night: moves(night.gain), outside: moves(outside.frequency),
@@ -222,7 +236,7 @@ export function soundscape() {
       to: all,
 
       click(on) {
-        play(on ? KNOCKS.on : KNOCKS.off, at.switch, { loud: on ? 0.3 : 0.36, rate: between(0.97, 1.03) })
+        play(on ? made.on : made.off, at.switch, { loud: on ? 0.3 : 0.36, rate: between(0.97, 1.03) })
       },
 
       out(pan) {
@@ -234,7 +248,7 @@ export function soundscape() {
         last = steps[Math.floor(Math.random() * steps.length)]
         const where = side(outside, clamp(pan * 0.5 + 0.5) * 1.6 - 0.8)
         where.connect(valley)
-        play(KNOCKS.house, where, { loud: between(0.03, 0.065) / Math.sqrt(1 + crowd / 4), rate: 2 ** (last / 12), after: between(0, 0.05) })
+        play(made.house, where, { loud: between(0.03, 0.065) / Math.sqrt(1 + crowd / 4), rate: 2 ** (last / 12), after: between(0, 0.05) })
       },
 
       hear(house, { dt, hill }) {
@@ -242,15 +256,15 @@ export function soundscape() {
         const lit = house.light.glow * power, dark = 1 - lit
         const is = { power, flow, knob, flame, door, matches: new Set(house.matches.keys()) }
 
-        if (is.power !== was.power) play(is.power ? KNOCKS.on : KNOCKS.off, at.fridge, { loud: 0.24, rate: 0.62 })
-        if (is.door > 0 && was.door === 0) play(KNOCKS.unseal, at.fridge, { loud: 0.09 })
-        if (is.door === 0 && was.door > 0) play(KNOCKS.shut, at.fridge, { loud: 0.26 })
-        if (is.knob !== was.knob) play(KNOCKS.knob, at.ring, { loud: 0.05 })
-        if (is.flame > 0 && was.flame === 0) play(KNOCKS.catches, at.ring, { loud: 0.24 })
-        if (is.flame === 0 && was.flame > 0) play(KNOCKS.pop, at.ring, { loud: 0.09 })
-        for (const id of is.matches) if (!was.matches.has(id)) play(KNOCKS.strike, at.ring, { loud: 0.24 })
+        if (is.power !== was.power) play(is.power ? made.on : made.off, at.fridge, { loud: 0.24, rate: 0.62 })
+        if (is.door > 0 && was.door === 0) play(made.unseal, at.fridge, { loud: 0.09 })
+        if (is.door === 0 && was.door > 0) play(made.shut, at.fridge, { loud: 0.26 })
+        if (is.knob !== was.knob) play(made.knob, at.ring, { loud: 0.05 })
+        if (is.flame > 0 && was.flame === 0) play(made.catches, at.ring, { loud: 0.24 })
+        if (is.flame === 0 && was.flame > 0) play(made.pop, at.ring, { loud: 0.09 })
+        for (const id of is.matches) if (!was.matches.has(id)) play(made.strike, at.ring, { loud: 0.24 })
         // The last of the water comes in drops.
-        const plink = after => play(KNOCKS.drip, at.tap, { loud: between(0.03, 0.06), rate: between(0.85, 1.1) * mix(0.8, 1.3, water), after })
+        const plink = after => play(made.drip, at.tap, { loud: between(0.03, 0.06), rate: between(0.85, 1.1) * mix(0.8, 1.3, water), after })
         if (flow > 0 && flow < 0.3 && flow < was.flow && Math.random() < dt * 12) plink(0)
         if (flow === 0 && was.flow > 0) [0.18, 0.52, 1.35].forEach(plink)
         was = is
@@ -284,7 +298,7 @@ export function soundscape() {
             owl = between(13, 28)
             const far = side(gain(night, 0.05), between(-0.7, 0.7))
             far.connect(gain(valley, 0.06))
-            play(KNOCKS.ruru, far, { rate: between(0.985, 1.015) })
+            play(made.ruru, far, { rate: between(0.985, 1.015) })
           }
         }
       },
@@ -294,45 +308,51 @@ export function soundscape() {
 
 /** The page's sound. It's silent until a tap wakes it, and while nobody's looking. */
 export function sound() {
-  const within = window.AudioContext && soundscape()
-  let context, heard, master
-  let muted = false
+  // Made before it's wanted, because it's slow to make and the first tap shouldn't wait for it.
+  const context = window.AudioContext && new AudioContext({ sampleRate: 48000 })
+  let heard, master
+  let woken = false, muted = false
+  const resting = () => !woken || document.hidden
 
   function settle() {
     if (!context) return
-    master.gain.setTargetAtTime(muted || document.hidden ? 0 : 1, context.currentTime, 0.012)
-    // A phone can refuse to start again outside a tap. The next tap asks again.
-    if (!document.hidden) context.resume().catch(() => {})
-    else setTimeout(() => { if (document.hidden) context.suspend() }, 80)
+    master?.gain.setTargetAtTime(muted || resting() ? 0 : 1, context.currentTime, 0.012)
+    // A phone can refuse to start outside a tap. The next tap asks again.
+    if (!resting()) context.resume().catch(() => {})
+    else setTimeout(() => { if (resting()) context.suspend().catch(() => {}) }, 80)
   }
   document.addEventListener('visibilitychange', settle)
+  settle()
+
+  if (context) soundscape().then(build => {
+    master = context.createGain()
+    master.gain.value = 0
+    master.connect(context.destination)
+    heard = build(context)
+    heard.to.connect(master)
+    settle()
+  })
 
   return {
+    /** Call it inside a tap: a phone only lets sound start there. */
+    wake() {
+      woken = true
+      settle()
+    },
     get muted() { return muted },
     set muted(value) {
       muted = value
-      settle()
-    },
-    /** Call it inside a tap. */
-    wake() {
-      if (!context && !muted && within) {
-        context = new AudioContext()
-        master = context.createGain()
-        master.connect(context.destination)
-        heard = within(context)
-        heard.to.connect(master)
-      }
       settle()
     },
     click(on) {
       if (!muted) heard?.click(on)
     },
     out(pan) {
-      if (context?.state === 'running') heard.out(pan)
+      if (context?.state === 'running') heard?.out(pan)
     },
     /** Call it every frame. */
     hear(house, scene) {
-      if (context?.state === 'running') heard.hear(house, scene)
+      if (context?.state === 'running') heard?.hear(house, scene)
     },
   }
 }
