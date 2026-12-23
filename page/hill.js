@@ -406,7 +406,7 @@ function leaves(shape, middle, [wide, high, deep], count, size, tone, roll) {
     blade(shape, at, unit(add(add(out, around(roll), 0.9), [0, 0.25, 0])), size * roll(0.6, 1.3), size * roll(0.3, 0.55), tone * roll(0.6, 1.2), normal)
   }
 }
-const bush = (shape, size, roll) => leaves(shape, [0, size * 0.5, 0], [size * 1.1, size * 0.8, size], 48, 0.1 + size * 0.2, roll(0.25, 0.6), roll)
+const bush = (shape, size, roll) => leaves(shape, [0, size * 0.5, 0], [size * 1.1, size * 0.8, size], 66, 0.07 + size * 0.15, roll(0.25, 0.6), roll)
 
 function flax(shape, size, roll) {
   for (let i = 0; i < 26; i++) {
@@ -635,12 +635,12 @@ void main() {
   light += vec3(.0030, .0040, .0062) * milky * (.25 + rough(at * 14. + 4.));
   float veil = smoothstep(.42, .78, rough(at * vec2(5., 15.) + 11.)) * smoothstep(.30, .06, high);
   float clear = (1. - .75 * veil) * smoothstep(-.02, .07, high);
-  light += star(at, .0105, 22.) * .34 * clear + star(at + 3.7, .034, 11.) * 1.0 * clear;
-  light += star(at + 9.1, .0062, 7.) * .16 * milky * clear;
+  vec3 stars = star(at, .0105, 22.) * .34 * clear + star(at + 3.7, .034, 11.) * 1.0 * clear;
+  stars += star(at + 9.1, .0062, 7.) * .16 * milky * clear;
   light += vec3(.0022, .0036, .0066) * veil;
   vec2 cross = at - vec2(CROSS_AT);
-  ${CROSS.map(([x, y, bright]) => `light += vec3(.80, .90, 1.) * ${bright.toFixed(2)} * 1.7 * clear * exp(-pow(length(cross - vec2(${x.toFixed(5)}, ${y.toFixed(5)})) / dot_ / ${(0.75 + bright * 0.42).toFixed(2)}, 2.));`).join('\n  ')}
-  shown = vec4(sight(light, uv), 1);
+  ${CROSS.map(([x, y, bright]) => `stars += vec3(.80, .90, 1.) * ${bright.toFixed(2)} * 1.7 * clear * exp(-pow(length(cross - vec2(${x.toFixed(5)}, ${y.toFixed(5)})) / dot_ / ${(0.75 + bright * 0.42).toFixed(2)}, 2.));`).join('\n  ')}
+  shown = vec4(sight(light + stars, uv), min(1., stars.b * 4.));    // how much of it twinkles
 }`
 
 const VERTEX = `#version 300 es
@@ -736,7 +736,7 @@ void main() {
   } else if (is == 3) {
     colour = mix(vec3(.24, .10, .09), vec3(.80, .79, .74), smoothstep(.0, .55, tone));
   } else if (is == 4) {
-    colour = mix(vec3(.030, .052, .034), vec3(.17, .22, .12), tone);
+    colour = mix(vec3(.030, .052, .034), vec3(.115, .155, .09), tone);
     thin = .4;
   } else if (is == 5) {
     float up = clamp(reflect(-toEye, n).y * .5 + .5, 0., 1.);
@@ -761,13 +761,13 @@ void main() {
   float low = exp(-max(world.y, 0.) / (high * .085)), far = clamp((dot(eye - world, back) / high - 1.75) / 1.1, 0., 1.);
   float veil = rough(vec2(world.x / high * 3.2, world.y / high * 9. + 2.));
   light = mix(light, vec3(.0065, .0115, .0220), clamp(low * .55 * veil * 1.5 + far * .22, 0., .75));
-  shown = vec4(sight(light, gl_FragCoord.xy / size), 1);
+  shown = vec4(sight(light, gl_FragCoord.xy / size), 0);
 }`
 
 const GLOW_VERTEX = `#version 300 es
 layout(location = 0) in vec3 at; layout(location = 1) in vec2 along; layout(location = 2) in vec3 what;   // which house, what this is, and how much of it
-uniform mat4 camera; uniform vec2 size; uniform vec4 shows[${MOST}]; uniform vec4 wet[${MOST}]; uniform float now, dot_, high;
-out vec2 where, pane; out float depth, share; flat out vec4 lit; flat out int is, house; flat out vec2 run;
+uniform mat4 camera; uniform vec2 size; uniform vec4 shows[${MOST}]; uniform vec4 wet[${MOST}]; uniform float now, dot_, inside; uniform int mine;
+out vec2 where; out float depth, share; flat out vec4 lit; flat out int is, house; flat out vec2 run;
 void main() {
   house = int(what.x + .5); is = int(what.y + .5); share = what.z;
   lit = house < ${MOST} ? shows[house] : vec4(0); run = house < ${MOST} ? wet[house].xy : vec2(0);
@@ -784,22 +784,26 @@ void main() {
     gl_Position.xy += along * wide * 2. / size * gl_Position.w;
     if (strength <= 0.) gl_Position = vec4(2, 2, 2, 1);
   }
-  if ((is == 0 || is == 2 || is == 4) && dot(lit, vec4(1)) <= 0.) gl_Position = vec4(2, 2, 2, 1);
+  if ((is == 0 || is == 2 || is == 4) && dot(lit, vec4(1)) <= 0. && inside <= 0.) gl_Position = vec4(2, 2, 2, 1);
   if (is == 3 && (run.y <= 0. || along.y > run.x + 1.)) gl_Position = vec4(2, 2, 2, 1);
-  pane = vec2(0);
+  if (inside > 0. && (is != 0 || house != mine)) gl_Position = vec4(2, 2, 2, 1);
 }`
 
 const GLOW = `#version 300 es
 precision highp float; precision highp sampler2D;
-in vec2 where, pane; in float depth, share; flat in vec4 lit; flat in int is, house; flat in vec2 run; out vec4 shown;
-uniform sampler2D depths; uniform vec2 size; uniform float now, near, dot_; uniform int mine; uniform vec4 inside; // the picture in my window, and how much of it
-uniform sampler2D view, still;
+in vec2 where; in float depth, share; flat in vec4 lit; flat in int is, house; flat in vec2 run; out vec4 shown;
+uniform sampler2D depths; uniform vec2 size; uniform float now, near;
+uniform sampler2D view, still; uniform float inside;                 // when it's not 0, this is only the picture in my window, and how much of it to show
 ${NOISE}
 const vec3 LAMP = vec3(1., .66, .27), COLD = vec3(.66, .84, 1.), GAS = vec3(.10, .32, 1.), FLAME = vec3(1., .44, .12);
 void main() {
   if (is != 1) {
-    float there = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
+    float there = texture(depths, gl_FragCoord.xy / size).r;
     if (depth > there + near) discard;
+  }
+  if (inside > 0.) {
+    shown = vec4(texture(view, vec2(where.x, 1. - where.y)).rgb, inside);
+    return;
   }
   vec3 light = vec3(0);
   if (is == 0) {
@@ -812,11 +816,6 @@ void main() {
     vec2 match = where - vec2(.42, .40);
     light += lit.w * (FLAME * (.20 + .8 * exp(-dot(match, match) * 22.)) + vec3(1., .8, .45) * exp(-dot(match, match) * 220.));
     light *= .9 + .1 * smoothstep(0., .12, min(min(where.x, 1. - where.x), min(where.y, 1. - where.y)));
-    if (house == mine && inside.x > 0.) {
-      vec3 seen = texture(view, vec2(where.x, 1. - where.y)).rgb;
-      shown = vec4(mix(light, seen, inside.x), inside.x + (1. - inside.x) * max(light.r, max(light.g, light.b)));
-      return;
-    }
   } else if (is == 1) {
     float r2 = dot(where, where), fall = exp(-r2 * 7.) * .34 + exp(-r2 * 34.) * .42;
     fall *= smoothstep(1., .55, r2);
@@ -824,7 +823,7 @@ void main() {
   } else if (is == 2) {
     // What falls out of the window onto the grass.
     float spread = exp(-where.x * where.x * 2.6) * smoothstep(0., .14, where.y) * pow(1. - where.y, 1.5) * (1. - where.x * where.x);
-    vec3 grass = texelFetch(still, ivec2(gl_FragCoord.xy), 0).rgb;
+    vec3 grass = texture(still, gl_FragCoord.xy / size).rgb;
     light = (LAMP * lit.x + COLD * lit.y * .35 + GAS * lit.z * .25 + FLAME * lit.w * .3) * spread * share * (.12 + 2.6 * dot(grass, vec3(.4)));
   } else if (is == 3) {
     float along = where.y, end = run.x - along;
@@ -835,12 +834,19 @@ void main() {
   } else {
     light = (LAMP * lit.x + COLD * lit.y * .5 + GAS * lit.z * .3 + FLAME * lit.w * .35) * share;
   }
-  shown = vec4(min(light, vec3(1)), max(light.r, max(light.g, light.b)));
+  shown = vec4(min(light, vec3(1)), 1);
 }`
 
 const COPY = `#version 300 es
-precision highp float; in vec2 uv; out vec4 shown; uniform sampler2D picture;
-void main() { shown = vec4(texture(picture, uv).rgb, 1); }`
+precision highp float;
+in vec2 uv; out vec4 shown;
+uniform sampler2D quick, fine; uniform float sharp, now, dot_;
+${NOISE}
+void main() {
+  vec4 still = mix(texture(quick, uv), texture(fine, uv), sharp);
+  float twinkle = noise(gl_FragCoord.xy / dot_ / 7. + vec2(now * 1.9, now * 1.1));
+  shown = vec4(still.rgb * mix(1., .55 + .8 * twinkle, still.a), 1);
+}`
 
 function compiled(gl, vertex, fragment) {
   const program = gl.createProgram()
@@ -927,12 +933,16 @@ function painter(gl) {
     for (const far of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, far, gl.NEAREST)
     return made
   }
+  const smoothed = made => {
+    for (const far of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, far, gl.LINEAR)
+    return made
+  }
   const depthOnly = (width, height, compare) => {
     const made = texture(), frame = gl.createFramebuffer()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
     if (compare) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
-      for (const far of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, far, gl.LINEAR)
+      smoothed(made)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, made, 0)
@@ -943,11 +953,12 @@ function painter(gl) {
   const use = (unit, made) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, made) }
 
   const shadow = depthOnly(SHADOW, SHADOW, true)
-  const view = texture()
-  for (const far of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, far, gl.LINEAR)
+  const view = smoothed(texture())
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
 
-  let place, solid, shining, moon, frames
+  let place, solid, shining, moon
+  /** Somewhere to paint quickly while the camera moves, and somewhere to take care once it's still. */
+  const quick = {}, fine = {}
   const vertices = (data, parts) => {
     const array = gl.createVertexArray(), buffer = gl.createBuffer()
     gl.bindVertexArray(array)
@@ -985,9 +996,9 @@ function painter(gl) {
     gl.drawArrays(gl.TRIANGLES, 0, solid.count)
   }
 
-  function resize(width, height) {
-    if (frames?.width === width && frames.height === height) return
-    if (frames) {
+  function resize(frames, width, height) {
+    if (frames.width === width && frames.height === height) return
+    if (frames.width) {
       gl.deleteTexture(frames.depth.texture)
       gl.deleteTexture(frames.picture)
       for (const frame of [frames.depth.frame, frames.many, frames.one]) gl.deleteFramebuffer(frame)
@@ -1002,16 +1013,17 @@ function painter(gl) {
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, part, gl.RENDERBUFFER, buffer)
       return buffer
     })
-    const picture = texture()
+    const picture = smoothed(texture())
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     gl.bindFramebuffer(gl.FRAMEBUFFER, one)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, picture, 0)
-    frames = { width, height, depth, many, one, picture, buffers }
+    Object.assign(frames, { width, height, depth, many, one, picture, buffers })
   }
 
   /** Everything the moon shows, from one place. */
-  function still(camera, dot, fine) {
-    const { width, height } = frames
+  function still(camera, dot, width, height, careful) {
+    const frames = careful ? fine : quick
+    resize(frames, width, height)
     gl.viewport(0, 0, width, height)
     gl.enable(gl.DEPTH_TEST)
     gl.disable(gl.BLEND)
@@ -1035,7 +1047,7 @@ function painter(gl) {
     gl.uniform2f(paint.at.ranges, camera.near, camera.far)
     gl.uniform1f(paint.at.high, place.high)
     gl.uniform1f(paint.at.texel, moon.texel)
-    gl.uniform1i(paint.at.fine, fine ? 1 : 0)
+    gl.uniform1i(paint.at.fine, careful ? 1 : 0)
     use(0, shadow.texture)
     use(1, frames.depth.texture)
     gl.uniform1i(paint.at.shadows, 0)
@@ -1057,16 +1069,21 @@ function painter(gl) {
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
   }
 
-  /** The still picture, and whatever's lit. */
-  function show(camera, dot, now, houses, wet, mine, inside) {
-    const { width, height } = frames
+  /** The still picture, coming into focus as `sharp` goes from 0 to 1, and whatever's lit. */
+  function show(camera, { dot, width, height, sharp, now, houses, wet, mine, inside }) {
+    const frames = sharp > 0 ? fine : quick
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, width, height)
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.BLEND)
     gl.useProgram(copy.program)
-    use(0, frames.picture)
-    gl.uniform1i(copy.at.picture, 0)
+    use(0, (sharp < 1 ? quick : fine).picture)
+    use(1, frames.picture)
+    gl.uniform1i(copy.at.quick, 0)
+    gl.uniform1i(copy.at.fine, 1)
+    gl.uniform1f(copy.at.sharp, sharp)
+    gl.uniform1f(copy.at.now, now % 1000)
+    gl.uniform1f(copy.at.dot_, dot)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
     gl.enable(gl.BLEND)
@@ -1079,15 +1096,21 @@ function painter(gl) {
     gl.uniform4fv(glow.at.wet, wet)
     gl.uniform1f(glow.at.now, now % 1000)
     gl.uniform1f(glow.at.dot_, dot)
-    gl.uniform1f(glow.at.near, 0.12 * camera.near / (camera.away * camera.away))
+    gl.uniform1f(glow.at.near, 0.6 * camera.near / (camera.away * camera.away))
     gl.uniform1i(glow.at.mine, mine)
-    gl.uniform4f(glow.at.inside, inside, 0, 0, 0)
+    gl.uniform1f(glow.at.inside, 0)
+    use(0, frames.picture)
     use(1, frames.depth.texture)
     gl.uniform1i(glow.at.depths, 1)
     use(2, view)
     gl.uniform1i(glow.at.view, 2)
     gl.uniform1i(glow.at.still, 0)
     gl.drawArrays(gl.TRIANGLES, 0, shining.count)
+    if (inside > 0) {
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+      gl.uniform1f(glow.at.inside, inside)
+      gl.drawArrays(gl.TRIANGLES, 0, shining.count)
+    }
   }
 
   function look(canvas) {
@@ -1095,7 +1118,7 @@ function painter(gl) {
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
   }
-  return { furnish, resize, still, show, look }
+  return { furnish, still, show, look }
 }
 
 export function hill(canvas) {
@@ -1105,7 +1128,7 @@ export function hill(canvas) {
   /** Where everyone lives, for this many houses in a picture this shape. */
   let place
   let painted = ''
-  let last
+  let last, sharp = 0
   const wet = new Float32Array(MOST * 4), shows = new Float32Array(MOST * 4), running = new Float32Array(MOST)
   canvas.addEventListener('webglcontextlost', event => event.preventDefault())
   canvas.addEventListener('webglcontextrestored', () => { paints = painter(gl); place = null })
@@ -1147,27 +1170,30 @@ export function hill(canvas) {
   return {
     draw({ houses, mine, out, now, inside = null }) {
       if (gl.isContextLost() || houses.length === 0) return
-      const dot = Math.min(devicePixelRatio || 1, 3, 1920 / Math.max(canvas.clientWidth, 1))
+      const dot = Math.min(devicePixelRatio || 1, 3, Math.sqrt(2.6e6 / Math.max(canvas.clientWidth * canvas.clientHeight, 1)))
       const width = Math.round(canvas.clientWidth * dot), height = Math.round(canvas.clientHeight * dot)
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width
         canvas.height = height
         painted = ''
       }
-      paints.resize(width, height)
       const here = at(houses.length), camera = stand(here, mine, clamp(out))
       const passed = last === undefined ? 0 : clamp(now - last, 0, 0.1)
       last = now
       flow(houses, passed)
       houses.forEach(({ light, fridge, ring, match }, i) => shows.set([light, fridge, ring, match], i * 4))
-      const from = `${mine} ${out}`, whole = out >= 1
-      if (painted !== (whole ? 'whole' : from)) {
-        paints.still(camera, dot, whole || out <= 0)
-        painted = whole ? 'whole' : from
+      const whole = out >= 1, from = whole ? 'whole' : `${mine} ${out}`
+      if (painted !== from) {
+        // On a phone there isn't time to paint every dot while the camera's moving, and nobody could see them.
+        const rough = whole ? 1 : Math.min(1, 1.7 / dot)
+        paints.still(camera, dot * rough, Math.round(width * rough), Math.round(height * rough), whole)
+        sharp = whole && painted === '' ? 1 : 0
+        painted = from
       }
+      if (whole) sharp = Math.min(1, sharp + 0.04 + passed * 2)
       const looks = inside ? 1 - smooth((out - 0.06) / 0.3) : 0
       if (looks > 0) paints.look(inside)
-      paints.show(camera, dot, now, shows, wet, mine, looks)
+      paints.show(camera, { dot, width, height, sharp, now, houses: shows, wet, mine, inside: looks })
     },
 
     /** The house by a point in the picture, or -1. */
