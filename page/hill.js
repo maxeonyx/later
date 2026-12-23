@@ -206,10 +206,10 @@ function roof(shape, { x0, x1, z0, z1, y, rise, along, tone, wall, seed }) {
     shape.face([[end, 0, half * side], [end, 0, -half * side], [end, rise, 0]].map(put), boards, wall, { v: y, seed })
     for (const edge of [1, -1]) {
       const at = l * side
-      shape.face([[at, low - thick - 0.06, d * edge], [at, rise - thick - 0.06, 0], [at, rise + 0.02, 0], [at, low + 0.02, d * edge]].map(put), trim, 1, { normal: put([side, 0, 0]).map((v, i) => v - put([0, 0, 0])[i]) })
+      shape.face([[at, low - thick - 0.06, d * edge], [at, rise - thick - 0.06, 0], [at, rise + 0.02, 0], [at, low + 0.02, d * edge]].map(put), trim, 1, { normal: along === 'x' ? [side, 0, 0] : [0, 0, -side] })
     }
   }
-  shape.box(put([-l, rise - 0.05, along === 'x' ? 0.12 : -0.12]).map((v, i) => i === 1 ? v : v), put([l, rise + 0.07, along === 'x' ? -0.12 : 0.12]), iron, tone, seed)
+  shape.box(put([-l, rise - 0.05, 0.12]), put([l, rise + 0.07, -0.12]), iron, tone, seed)
 }
 
 /** A frame round a hole in a wall that faces you, with what's in it. */
@@ -234,7 +234,7 @@ function cottage(shape, plant, hill, site, pane, roll) {
   const at = hill.point(site.x, site.q)
   at[1] += 0.65
   shape.place = { at, turn: site.turn }
-  const l = -wide / 2, r = wide / 2, how = { seed }
+  const l = -wide / 2, r = wide / 2
   const under = (x, z) => { const [wx, , wz] = shape.world([x, 0, z]); return hill.on(wx, wz) - at[1] }
 
   // The walls, and what holds them up on the downhill side.
@@ -243,7 +243,7 @@ function cottage(shape, plant, hill, site, pane, roll) {
   if (roll() < 0.55) {
     shape.box([l + 0.08, foot, -front], [r - 0.08, 0, front - 0.12], wood, 0.25, 1)
   } else {
-    shape.box([l + 0.3, foot, -front], [r - 0.3, 0, -front + 2.2], wood, 0, 0)
+    shape.box([l + 0.3, foot, -front], [r - 0.3, 0, -front + 2.2], wood, 0)
     for (let i = 0; i < 5; i++) {
       const x = mix(l + 0.16, r - 0.16, i / 4)
       shape.box([x - 0.12, foot, front - 0.36], [x + 0.12, 0, front - 0.12], wood, 0.7)
@@ -269,7 +269,7 @@ function cottage(shape, plant, hill, site, pane, roll) {
     roof(shape, { x0: l, x1: r, z0: -front, z1: front, y: walls, rise, along: 'x', tone: tin, wall, seed })
     roof(shape, { x0, x1, z0: 0, z1: glassZ, y: walls, rise: Math.min(rise, 1.75), along: 'z', tone: tin, wall, seed })
     const v0 = side > 0 ? l : x1, v1 = side > 0 ? x0 : r
-    shape.face([[v0 - 0.1, walls - 0.62, glassZ + 0.2], [v1 + 0.1, walls - 0.62, glassZ + 0.2], [v1 + 0.1, walls - 0.02, front], [v0 - 0.1, walls - 0.02, front]], iron, tin, how)
+    shape.face([[v0 - 0.1, walls - 0.62, glassZ + 0.2], [v1 + 0.1, walls - 0.62, glassZ + 0.2], [v1 + 0.1, walls - 0.02, front], [v0 - 0.1, walls - 0.02, front]], iron, tin, { seed })
     shape.box([v0 - 0.1, walls - 0.78, glassZ + 0.1], [v1 + 0.1, walls - 0.62, glassZ + 0.2], trim, 1)
     for (const x of [v0 + 0.1, (v0 + v1) / 2, v1 - 0.1]) shape.box([x - 0.06, 0, glassZ - 0.02], [x + 0.06, walls - 0.7, glassZ + 0.1], trim, 1)
     shape.box([v0, -0.2, front - 0.1], [v1, 0, glassZ + 0.12], wood, 0.8)
