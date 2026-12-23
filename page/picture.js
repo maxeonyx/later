@@ -6,7 +6,7 @@ export const names = ['moon', 'lamp', 'ring', 'fridge', 'match', 'door_moon', 'd
 
 const LIGHTS = ['moon', 'lamp', 'fridge', 'ring', 'match']
 const STRENGTH = { moon: 0.022, lamp: 1, fridge: 0.62, ring: 0.6, match: 0.35 }
-const GLARE = { moon: 1, lamp: 1, fridge: 1.3, ring: 2.4, match: 2 } // how much more it fills the eye than the room
+const GLARE = { moon: 1, lamp: 1, fridge: 1.3, ring: 2.4, match: 4.5 } // how much more it fills the eye than the room
 const SMALL = ['lever', 'water', 'fuse', 'knob']
 
 const { parts, marks, frames, cells, scales, lit, brightness, spills } = layout
@@ -167,15 +167,17 @@ void breath(inout vec3 light) {
   light = mix(light, bySteam * mix(1., .5, up), clamp(wisps * shape * steam * .34, 0., 1.));
 }
 
-vec3 struck() {
-  if (stick.z <= 0.) return vec3(0);
+vec4 struck() {
+  if (stick.z <= 0.) return vec4(0);
   vec2 p = (uv - stick.xy) * vec2(1., 1. / ASPECT);
-  float dance = (noise(vec2(now * 7., 1.)) - .5) * .3;
-  float t = -p.y / .046;                                  // up the flame
-  float x = (p.x - dance * .012 * max(t, 0.)) / (.0080 * (1. - .75 * clamp(t, 0., 1.)));
-  float body = exp(-x * x) * smoothstep(-.22, .05, t) * smoothstep(1.05, .3, t);
-  float halo = .00030 / (dot(p, p) + .00035);
-  return stick.z * (vec3(1.3, .62, .16) * body * 2.6 + vec3(1., .42, .10) * halo * .34);
+  float t = -p.y / (.054 * (.9 + .2 * noise(vec2(now * 6., 8.)))) + .12;       // up the flame
+  float halo = .00032 / (dot(p, p) + .0004);
+  vec3 light = vec3(1., .42, .10) * halo * .30;
+  if (t <= 0. || t >= 1.) return vec4(stick.z * light, 0);
+  float x = abs(p.x - (noise(vec2(now * 5., 1.)) - .5) * .012 * t * t) / (.0108 * pow(t, .5) * pow(1. - t, .75) * 1.9);
+  float body = smoothstep(1., .5, x), heart = smoothstep(.8, 0., x) * smoothstep(.95, .35, t), root = smoothstep(.32, .10, t);
+  light += body * mix(vec3(2.2, .85, .16), vec3(3., 2.1, .95), heart) * (1. - .8 * root) + body * root * vec3(.12, .25, .9);
+  return stick.z * vec4(light, body * .85);
 }
 float splinter() {
   if (stick.w <= 0.) return 0.;
@@ -197,7 +199,9 @@ void main() {
   // What's bright spreads a little in the eye. A flame is looked at, so the eye half gets used to it.
   vec2 toLamp = (uv - globe) * vec2(1., 1. / ASPECT), toRing = (uv - burner) * vec2(1., 1. / ASPECT);
   light += lamplight * vec3(1., .60, .27) * (.00035 / (dot(toLamp, toLamp) + .005));
-  vec3 flames = crown() * .8 + struck() * .9 + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
+  vec4 match = struck();
+  light *= 1. - match.a;
+  vec3 flames = crown() * .8 + match.rgb + ringlight * vec3(.06, .20, 1.) * (.0002 / (dot(toRing, toRing) + .003));
 
   light = light * exposure + flames * pow(exposure, .3);
   vec2 rim = (uv - .5) * vec2(1., .92);

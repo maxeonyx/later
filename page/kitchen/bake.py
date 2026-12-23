@@ -1,6 +1,6 @@
 """Renders the kitchen one light at a time.
 
-    blender -b --python page/kitchen/bake.py -- OUT [--width 1080] [--samples 96] [--seconds 200] [--only NAME,NAME]
+    blender -b --python page/kitchen/bake.py -- OUT [--width 1440] [--samples 24] [--seconds 200] [--only NAME,NAME]
 
 Each render is one light in one pose, kept in OUT as linear light (`NAME.npy`), and is skipped when it's
 already there. It stops starting new ones after `--seconds`, and exits 3 while there are some left, so
@@ -138,11 +138,10 @@ def jobs(parts):
             yield f"door_{i}_{light}", light, dict(door=i / (DOOR_FRAMES - 1)), parts["door"], DOOR_SIZE
 
 
-def prepare(samples, threads):
+def prepare(threads):
     s = bpy.context.scene
     s.render.engine = "CYCLES"
     s.cycles.device = "CPU"
-    s.cycles.samples = samples
     s.cycles.use_adaptive_sampling = True
     s.cycles.adaptive_threshold = 0.03
     s.cycles.use_denoising = True
@@ -164,7 +163,7 @@ def prepare(samples, threads):
     s.render.image_settings.color_depth = "16"
 
 
-def render(out, name, light, pose, crop, width):
+def render(out, name, light, pose, crop, width, samples):
     s = bpy.context.scene
     scene.pose(**pose)
     scene.only(light)
@@ -175,6 +174,7 @@ def render(out, name, light, pose, crop, width):
     if crop:
         s.render.border_min_x, s.render.border_max_x = crop[0], crop[2]
         s.render.border_min_y, s.render.border_max_y = 1 - crop[3], 1 - crop[1]
+    s.cycles.samples = samples if crop is None else samples // 2
     path = os.path.join(out, name + ".exr")
     s.render.filepath = path
     bpy.ops.render.render(write_still=True)
@@ -190,8 +190,8 @@ def render(out, name, light, pose, crop, width):
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("out")
-    args.add_argument("--width", type=int, default=1080)
-    args.add_argument("--samples", type=int, default=96)
+    args.add_argument("--width", type=int, default=1440)
+    args.add_argument("--samples", type=int, default=24)
     args.add_argument("--seconds", type=float, default=200)
     args.add_argument("--threads", type=int, default=4)
     args.add_argument("--only")
@@ -199,7 +199,7 @@ def main():
     began = time.time()
     os.makedirs(args.out, exist_ok=True)
     scene.build()
-    prepare(args.samples, args.threads)
+    prepare(args.threads)
     bpy.context.view_layer.update()
     places = layout()
     with open(os.path.join(args.out, "layout.json"), "w") as file:
@@ -212,7 +212,7 @@ def main():
             print("MORE TO DO")
             sys.exit(3)
         start = time.time()
-        render(args.out, name, light, pose, crop, round(args.width * size))
+        render(args.out, name, light, pose, crop, round(args.width * size), args.samples)
         print(f"BAKED {name} in {time.time() - start:.1f}s", flush=True)
     print("ALL BAKED")
 
