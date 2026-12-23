@@ -63,18 +63,24 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **Which goes first, a nursery's own `defer`s or its children?** The children. So what a nursery puts out stays out for as long as they might need it.
 - **What if a child fails?** Its siblings are stopped, and the nursery fails with what went wrong once they've all gone.
 - **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent can't put away until the nursery's done. What a child puts out, it puts away itself.
+- **What does a stopped child give?** Nothing. Waiting for it is fine, as `cancel_catch` and `cancel_loop` do, and using what it gave goes wrong: "This child was stopped, so there's nothing for it to give."
+- **What does a `race` stop?** The children that are in it. In `[[a] all, sleep(10)] race` that's only the waiting for `a`, so `a` goes on after it's lost.
+- **Whose light is it?** Nobody's. The check knows that the light's on, and not who put it on. So two children can both say `light on`, and the first to finish leaves the other in the dark.
 - **Can a child be sent to a nursery that's shut?** Not from a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
 
 **When things go wrong**
 
 - **What if putting away fails?** Everything else is still put away. The first failure wins, the others are listed with it, and the parent's told.
-- **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. Only the last value of a block is handed on as it is, so a `with error(e)` isn't told when a word on its block's last line goes wrong.
-- **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, any text that could get too big, any child, and any call to a function that comes back round to itself, which could go too deep.
+- **And is it gone, if it wouldn't be put away?** It's been tried. It can be put away again, and needn't be. So a `transfer` that won't commit is rolled back, and a tidy-up can try again until it works.
+- **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. A block hands on its last value as it is, until that would leave a `nursery` or go past a `with error(e)`, and then it's thrown. So the last line is like any other: the children are stopped, and the handler hears.
+- **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, any text that could get too big, any child, and any call to a function that comes back round to itself, which could go too deep. (One that calls something out of a list or a `let mut` might.)
 
 **What must be dealt with**
 
 - **What counts?** What a word puts out (`tap open`) until a word puts it away, and what a word gives (`matchbox strike`, `listen`) until something uses it up.
-- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either.
+- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either. That's the price of having no borrowing, which [comes next](#next-borrowing).
+- **Do files close themselves?** Not yet. The vision's File has `drop`, and the core has none, so it asks for `defer { file close }`.
+- **Can what a `defer` deals with be dealt with sooner?** No. The `defer` has said it will, so a `file close` before it is refused.
 - **Defer capture semantics**: a `defer` sees variables as they are when it runs. `defer_capture` says so and `many_defers` says otherwise.
 
 **Reading**
@@ -88,13 +94,23 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 
 ### Still open
 
-- **`with cancel()` and `with error(e)` with the same body**: a transaction needs both, or being stopped leaves it neither committed nor rolled back. Should one handler cover every early way out?
+- **`with cancel()` and `with error(e)` with the same body**: a transaction needs both, or being stopped leaves it neither committed nor rolled back. They can go in either order, and `examples/transfer.later` has both. Should one handler cover every early way out?
 - **Handler syntax for effects of your own**: `examples/` shows six or more forms.
 - **Linear struct field access**: should `.field` borrow or move? Destructuring moves, dot access borrows?
 - **Linear list indexing**: random index access on linear lists: borrow or error? Need special iteration/destructuring.
 - **Chained comparisons**: `1 < 2 < 3` expands to `(1 < 2) and (2 < 3)`: special syntax?
 
 ## Phases
+
+### Next: borrowing
+
+The unticked lines of Phases 2 and 3: `&`, how long a borrow lasts, and capturing one. Until a callback, a list or a `race` can borrow a linear value, the core has to refuse it there, so honest programs don't start:
+
+- `rows each({ as row; tx execute(row) await })`: a callback that uses the transaction
+- `[sock accept, sleep(1000)] race await`: a connection, or giving up
+- `[tap close, fridge close] all await` in a `defer`: tidying two things at once
+- `file close` after the child that read the file has been awaited, and before the nursery ends
+- copying from one file to another through a function that opens each and hands it to a callback
 
 ### Phase 1: Basic Parsing & Interpretation
 - [x] Numbers, text with `{}` in it, identifiers (kebab-case), operators
@@ -157,14 +173,14 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - [x] `await` (postfix)
 - [x] `all` combinator (postfix)
 - [x] `race` combinator (postfix)
-- [ ] Timeout pattern
+- [x] Timeout pattern
 - [x] Cancellation propagation to children
 - [x] Task owns linear resources
 
 ### Phase 8: Fallible Cleanup
 - [x] Cleanup can raise effects
 - [x] Cleanup failure handling
-- [ ] Cleanup retry pattern
+- [x] Cleanup retry pattern
 - [x] Cleanup during cancellation completes
 
 ### Phase 9: Memory & Allocation

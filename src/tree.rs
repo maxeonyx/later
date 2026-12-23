@@ -13,6 +13,13 @@ pub struct Block {
     pub statements: Vec<Statement>,
 }
 
+impl Block {
+    /// Its `}`, where a nursery waits for its children.
+    pub fn brace(&self) -> Span {
+        Span { start: self.span.end - 1, end: self.span.end }
+    }
+}
+
 #[derive(Debug)]
 pub struct Statement {
     pub span: Span,

@@ -1,0 +1,9 @@
+# A child that's been stopped has nothing to give
+nursery {
+    let tea = spawn {
+        kettle fill await
+        "tea"
+    }
+    tea cancel
+    print(tea await)
+}

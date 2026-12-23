@@ -83,6 +83,7 @@ fn nothing_is_left_out_whenever_an_example_stops() {
             assert!(ran.end.is_some(), "{} never ended with {meddling:?}", path.display());
             let mut out = ran.world.out.keys().filter(|thing| !ran.world.broken.contains(thing));
             assert_eq!(out.next(), None, "{} left this out with {meddling:?}", path.display());
+            assert_eq!(ran.world.late, [0; 0], "{} said this too late with {meddling:?}", path.display());
             ran
         };
         let whole = try_it(Meddling::default());
@@ -109,6 +110,36 @@ fn what_was_put_off_at_the_deepest_is_still_done() {
     let ran = run(&program, &Meddling::default(), 10);
     assert!(matches!(&ran.end, Some(End::Failed(failure)) if failure.message == "This goes too deep."));
     assert_eq!(ran.world.out, Default::default());
+}
+
+/// It doesn't matter which line goes wrong, or whether it was putting something away. Each says what's heard when a word does.
+#[test]
+fn no_way_out_is_special() {
+    let transfer = std::fs::read_to_string(examples().join("transfer.later")).expect("it's there");
+    let all = [
+        ("with error(e) { print(\"caught\") }\nmilk find await", "milk find", vec!["milk find", "caught"]),
+        (
+            "nursery {\nspawn {\ndefer { print(\"told\") }\nloop { sleep(100) await }\n}\nkettle fill await\n}",
+            "kettle fill",
+            vec!["kettle fill", "sleep(100)", "told"],
+        ),
+        (&transfer, "transaction commit", vec!["transaction commit", "transaction rollback"]),
+        (
+            "let file = open(\"x\")\nloop {\nwith error(e) { continue }\nfile close\nbreak\n}",
+            "file close",
+            vec!["file close", "file close"],
+        ),
+    ];
+    for (text, wrong, then) in all {
+        let program = later::read(text).expect("it reads");
+        assert_eq!(later::check(&program), Ok(()), "{text}");
+        let heard = |breaks| -> Vec<String> {
+            let ran = run(&program, &Meddling { breaks, ..Meddling::default() }, 1000);
+            ran.world.heard.into_iter().map(|(_, said)| said).collect()
+        };
+        let first = heard([].into()).iter().position(|said| said == wrong).expect("it's said");
+        assert_eq!(heard([first].into())[first..], then, "{text}");
+    }
 }
 
 /// What's wrong, what it says, and what they'd have if they did as it says.
@@ -141,6 +172,27 @@ fn a_message_says_what_to_write() {
             "A function can be kept, or used twice, so it can't hold on to the flame.",
             "let flame = matchbox strike\nfn light-it(flame) { flame blow-out }\nlight-it(flame)",
         ),
+        ("print(1) print(2)", "`print` needs 1, not 2: what's before it on this line flows in too.", "print(1); print(2)"),
+        (
+            "let file = open(\"x\")\ndefer { file close }\nfile close",
+            "A `defer` deals with `file` at the end, so it can't be dealt with here.",
+            "let file = open(\"x\")\ndefer { file close }",
+        ),
+        (
+            "let file = open(\"x\")\nnursery {\nspawn { file read await }\nfile close\n}",
+            "A child might still be using the file here.",
+            "let file = open(\"x\")\ndefer { file close }\nnursery {\nspawn { file read await }\n}",
+        ),
+        (
+            "let tx = db begin-transaction\ntx execute((tx commit await; \"late\")) await",
+            "The transaction has already been dealt with.",
+            "let tx = db begin-transaction\ntx commit await",
+        ),
+        (
+            "let tx = db begin-transaction\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\ntx commit await\nsleep(1) await",
+            "If this goes wrong, it's too late for `tx rollback`: `tx commit` has already dealt with it. Put the `with`, and what it's for, in `( )`.",
+            "let tx = db begin-transaction\n(\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\ntx commit await\n)\nsleep(1) await",
+        ),
     ];
     for (wrong, says, right) in all {
         let said = faults(wrong);
@@ -168,6 +220,18 @@ fn a_message_is_about_the_right_line() {
         (
             "light on\nnursery {\nspawn { milk find await }\n}\nlight off",
             "line 4: If it's stopped here, nobody says `light off`. (from line 1)",
+        ),
+        (
+            "light on\nnursery {\nwith cancel() { light off }\nspawn { throw(1) }\n}\nlight off",
+            "line 5: If a child goes wrong here, nobody says `light off`. (from line 1)",
+        ),
+        (
+            "fn down(n) { if n == 0 { return }; down(n - 1) }\nlight on\nwith error(e) { light off; throw(e) }\ndown(3)\nlight off",
+            "line 1: If it's stopped here, nobody says `light off`. (from line 2)",
+        ),
+        (
+            "fn down() { down() }\nlight on\nwith cancel() { light off }\ndown()\nlight off",
+            "line 1: If this goes wrong, nobody says `light off`. (from line 2)",
         ),
     ];
     for (text, says) in all {
@@ -1446,6 +1510,17 @@ fn test_export_object() {
 // =============================================================================
 
 #[test]
+fn test_serve() {
+    // The last connection's gone before the socket is
+    expect_error("serve.later", "1.9s  connection close\n   2.0s  socket shutdown\neveryone was waiting for something that never came");
+}
+
+#[test]
+fn test_transfer() {
+    expect_output("transfer.later", "transferred");
+}
+
+#[test]
 fn test_graceful_shutdown() {
     expect_output(
         "graceful_shutdown.later",
@@ -2535,6 +2610,31 @@ fn test_symbol_drop() {
 // =============================================================================
 // Programs that tried to catch it out
 // =============================================================================
+
+#[test]
+fn test_leak_through_sum() {
+    expect_error("leak_through_sum.later", "If this goes wrong, nobody says `light off`.");
+}
+
+#[test]
+fn test_leak_through_wait() {
+    expect_error("leak_through_wait.later", "I'd lose sight of `socket accept` in here.");
+}
+
+#[test]
+fn test_leak_through_set() {
+    expect_error("leak_through_set.later", "Nobody ever says `tap close`.");
+}
+
+#[test]
+fn test_race_loser() {
+    expect_output("race_loser.later", "before\nafter");
+}
+
+#[test]
+fn test_stopped_child() {
+    expect_error("stopped_child.later", "This child was stopped, so there's nothing for it to give.");
+}
 
 #[test]
 fn test_leak_through_child() {

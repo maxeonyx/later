@@ -1,0 +1,17 @@
+# A transaction is rolled back if it goes wrong, if it's stopped, and if it won't commit
+fn transfer(db, from, to, amount) {
+    let tx = db begin-transaction
+
+    with cancel() { tx rollback await }
+    with error(e) {
+        tx rollback await
+        throw(e)
+    }
+
+    tx execute("UPDATE accounts SET balance = balance - {amount} WHERE id = {from}") await ?
+    tx execute("UPDATE accounts SET balance = balance + {amount} WHERE id = {to}") await ?
+    tx commit await
+}
+
+transfer(db, 1, 2, 30)
+print("transferred")

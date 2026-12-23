@@ -105,9 +105,18 @@ pub fn is_word(name: &str) -> bool {
 
 impl Word {
     /// As you'd write it.
-    fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         let takes = self.takes.map(|kind| format!("({kind})")).unwrap_or_default();
         format!("`{} {}{takes}`", self.on, self.name)
+    }
+
+    /// It's been given this many plain values, and that's not how many it needs.
+    pub fn needs(&self, given: usize, flows: bool) -> String {
+        let Word { name, plain, .. } = self;
+        match flows {
+            true => format!("`{name}` needs {plain}, not {given}: what's before it on this line flows in too."),
+            false => format!("`{name}` needs {plain} in the brackets, not {given}."),
+        }
     }
 }
 

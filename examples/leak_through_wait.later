@@ -1,0 +1,5 @@
+# Somebody's calling, but the call's in a list, so nobody has to hang up
+let sock = listen("0.0.0.0:80")
+defer { sock shutdown await }
+let calls = [sock accept]
+calls.[0] await

@@ -3,9 +3,10 @@
 What's next, nearest first. [PLAN.md](PLAN.md) has the whole way.
 
 1. **Max's answers** to what the running core does for now, under PLAN's "Remaining Design Questions". The transaction comes first: `with error(e)` alone leaves it open when it's stopped.
-2. **Objects**, since most of the examples that wait are waiting for them.
-3. **Effects of your own**: one handler syntax, then generators.
-4. **Snippets still needed**: a generator, a no-alloc function beside one that allocates, `@comptime` and `@startup`, borrowing against moving, and a long postfix chain.
+2. **Borrowing**, since without it a callback, a list or a `race` can't be given anything that has to be dealt with. PLAN's [Next: borrowing](PLAN.md#next-borrowing) has the programs it would let start.
+3. **Objects**, since most of the examples that wait are waiting for them.
+4. **Effects of your own**: one handler syntax, then generators.
+5. **Snippets still needed**: a generator, a no-alloc function beside one that allocates, `@comptime` and `@startup`, borrowing against moving, and a long postfix chain.
 
 ## Bikeshed
 

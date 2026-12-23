@@ -84,6 +84,16 @@ enum Exit {
     Stopped,
 }
 
+impl Exit {
+    /// What went wrong and wasn't touched is thrown when it leaves a nursery, or a `with error(e)`.
+    fn thrown(self) -> Exit {
+        match self {
+            Exit::End(Value::Err(failure)) | Exit::Broke(Value::Err(failure)) | Exit::Returned(Value::Err(failure)) => Exit::Failed(failure),
+            exit => exit,
+        }
+    }
+}
+
 /// The names in sight at this point in a block.
 type Here = Rc<RefCell<Env<Value>>>;
 
@@ -384,8 +394,15 @@ impl Machine {
             Some(Frame::Call { .. } | Frame::Handling { .. }) | None => true,
             Some(_) => false,
         };
-        if let (Value::Err(failure), false) = (&value, hands_on) {
-            return ready(Next::Leave(Exit::Failed(failure.clone())));
+        let drops = match task.frames.last() {
+            Some(Frame::Block { block, next, .. }) => matches!(block.statements[*next - 1].does, Does::Expr(_)),
+            Some(Frame::Loop { .. } | Frame::Tidying { .. }) => true,
+            _ => false,
+        };
+        match &value {
+            Value::Err(failure) if !hands_on => return ready(Next::Leave(Exit::Failed(failure.clone()))),
+            Value::Missing(failure) if !hands_on && !drops => return ready(Next::Leave(Exit::Failed(failure.clone()))),
+            _ => {}
         }
         match task.frames.last_mut() {
             None => self.finish(task, Exit::End(value)),
@@ -443,7 +460,7 @@ impl Machine {
             _ => {}
         }
         match (task.frames.pop(), exit) {
-            (Some(Frame::Tidying { kept }), Exit::Failed(failure)) => ready(Next::Leave(match kept {
+            (Some(Frame::Tidying { kept }), Exit::Failed(failure)) => ready(Next::Leave(match kept.thrown() {
                 Exit::Failed(first) => Exit::Failed(first.and(&failure)),
                 _ => Exit::Failed(failure),
             })),
@@ -463,28 +480,28 @@ impl Machine {
     /// The only way out of a block: its children first, and then everything it put off, last to first.
     fn leave_block(&mut self, task: &mut Task, mut exit: Exit) -> State {
         let id = task.handle.id;
-        if let Some(Frame::Block { block, children: Some(children), leaving, .. }) = task.frames.last_mut()
-            && !children.closed
-        {
-            match &exit {
-                Exit::Failed(failure) => children.failed(failure),
-                Exit::Stopped => children.stopped = true,
-                _ => {}
+        if let Some(Frame::Block { block, children: Some(children), leaving, .. }) = task.frames.last_mut() {
+            exit = exit.thrown();
+            if !children.closed {
+                match &exit {
+                    Exit::Failed(failure) => children.failed(failure),
+                    Exit::Stopped => children.stopped = true,
+                    _ => {}
+                }
+                if children.here > 0 {
+                    *leaving = Some(exit);
+                    self.tell(block.brace(), |span| Event::At { task: id, span });
+                    return State::Waiting(For::Children);
+                }
+                children.closed = true;
+                let failure = children.failure.clone();
+                children.stopped = false;
+                exit = match (failure, exit) {
+                    (Some(failure), _) => Exit::Failed(failure),
+                    (None, _) if self.stopping(task) => Exit::Stopped,
+                    (None, exit) => exit,
+                };
             }
-            if children.here > 0 {
-                *leaving = Some(exit);
-                let brace = Span { start: block.span.end - 1, end: block.span.end };
-                self.tell(brace, |span| Event::At { task: id, span });
-                return State::Waiting(For::Children);
-            }
-            children.closed = true;
-            let failure = children.failure.clone();
-            children.stopped = false;
-            exit = match (failure, exit) {
-                (Some(failure), _) => Exit::Failed(failure),
-                (None, _) if self.stopping(task) => Exit::Stopped,
-                (None, exit) => exit,
-            };
         }
         loop {
             let Some(Frame::Block { undo, block, .. }) = task.frames.last_mut() else {
@@ -505,20 +522,23 @@ impl Machine {
                     self.tell(span, |span| Event::Back { task: id, span });
                     return ready(Next::Enter(body, env));
                 }
-                (Some(Undo::With(with, env, span)), caught) => match (&with.catches, caught) {
-                    (Catches::Error(name), Exit::Failed(first)) => {
-                        let env = env.fixed(name, Value::Failure(first.clone()));
-                        task.frames.push(Frame::Handling { first });
-                        self.tell(span, |span| Event::Back { task: id, span });
-                        return ready(Next::Enter(with.body.clone(), env));
-                    }
-                    (Catches::Cancel, Exit::Stopped) => {
-                        task.frames.push(Frame::Tidying { kept: Exit::Stopped });
-                        self.tell(span, |span| Event::Back { task: id, span });
-                        return ready(Next::Enter(with.body.clone(), env));
-                    }
-                    (_, missed) => exit = missed,
-                },
+                (Some(Undo::With(with, env, span)), left) => {
+                    let left = if let Catches::Error(_) = with.catches { left.thrown() } else { left };
+                    let (frame, env) = match (&with.catches, left) {
+                        (Catches::Error(name), Exit::Failed(first)) => {
+                            let env = env.fixed(name, Value::Failure(first.clone()));
+                            (Frame::Handling { first }, env)
+                        }
+                        (Catches::Cancel, Exit::Stopped) => (Frame::Tidying { kept: Exit::Stopped }, env),
+                        (_, missed) => {
+                            exit = missed;
+                            continue;
+                        }
+                    };
+                    task.frames.push(frame);
+                    self.tell(span, |span| Event::Back { task: id, span });
+                    return ready(Next::Enter(with.body.clone(), env));
+                }
             }
         }
     }
@@ -532,8 +552,10 @@ impl Machine {
         *task.handle.end.borrow_mut() = Some(end.clone());
         let id = task.handle.id;
         for other in self.tasks.values_mut() {
-            if matches!(&other.state, State::Waiting(For::Task(handle, _)) if handle.id == id) {
-                other.state = State::Ready(after(&end));
+            if let State::Waiting(For::Task(handle, span)) = &other.state
+                && handle.id == id
+            {
+                other.state = after(other, *span, &end);
             }
         }
         let Some((parent, depth)) = task.parent else {
@@ -665,6 +687,7 @@ impl Machine {
                     _ => None,
                 });
                 match value {
+                    Some(Value::Missing(failure)) => ready(Next::Leave(Exit::Failed(failure))),
                     Some(value) => give(value),
                     None => fail(task, span, format!("There's no {at} in {} of {count}.", got[0].sort())),
                 }
@@ -719,7 +742,7 @@ impl Machine {
                 let end = handle.end.borrow().clone();
                 match end {
                     _ if stopping => ready(Next::Leave(Exit::Stopped)),
-                    Some(end) => ready(after(&end)),
+                    Some(end) => after(task, span, &end),
                     None => State::Waiting(For::Task(handle.clone(), span)),
                 }
             }
@@ -804,11 +827,11 @@ impl Machine {
                     (None, _) => true,
                 };
                 if args.len() != wanted || !fits {
-                    let needs = match word.takes {
-                        Some(kind) => format!("a {kind}"),
-                        None => format!("{wanted} in the brackets, not {}", args.len()),
+                    let help = match word.takes {
+                        Some(kind) => format!("`{name}` needs a {kind}."),
+                        None => word.needs(args.len(), false),
                     };
-                    return fail(task, span, format!("`{name}` needs {needs}."));
+                    return fail(task, span, help);
                 }
                 if word.waits {
                     ready(Next::Give(Value::Wait(Rc::new(Wait::World { word, to, args, span }))))
@@ -890,12 +913,13 @@ fn outside(frames: &[Frame], span: Span) -> Span {
     calls.into_iter().next().unwrap_or(span)
 }
 
-fn after(end: &End) -> Next {
-    Next::Give(match end {
+/// What whoever waited for a child gets.
+fn after(task: &Task, span: Span, end: &End) -> State {
+    ready(Next::Give(match end {
         End::Done(value) => value.clone(),
-        End::Stopped => Value::Nil,
+        End::Stopped => Value::Missing(failure(task, span, "This child was stopped, so there's nothing for it to give.")),
         End::Failed(failure) => Value::Err(failure.clone()),
-    })
+    }))
 }
 
 enum Built {

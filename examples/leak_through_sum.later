@@ -1,0 +1,6 @@
+# A sum can go wrong, and then nobody turns the light off
+let cups = 0
+light on
+let each = 12 / cups
+light off
+print(each)

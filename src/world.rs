@@ -46,6 +46,8 @@ pub struct World {
     breaks: BTreeSet<usize>,
     /// Things that wouldn't be put away.
     pub broken: BTreeSet<(&'static str, u32)>,
+    /// What was said to something that had already gone, by its place in `heard`.
+    pub late: Vec<usize>,
 }
 
 impl World {
@@ -63,9 +65,14 @@ impl World {
                 }
                 self.heard.push((self.now, said));
                 self.asked.insert(id, (word, to));
+                // What's always there is number 0.
+                let mut late = to.is_some_and(|thing| thing.id > 0 && !self.out.contains_key(&(thing.kind, thing.id)));
                 // A flame's used up as soon as it's put to something.
                 if let (Some(kind), Some(taken)) = (word.takes, taking) {
-                    self.out.remove(&(kind, taken));
+                    late |= self.out.remove(&(kind, taken)).is_none();
+                }
+                if late {
+                    self.late.push(said_before);
                 }
                 if self.breaks.contains(&said_before) {
                     self.asked.remove(&id);
@@ -125,18 +132,24 @@ pub struct Meddling {
 
 /// Runs a program to its end. Only what's passed in can make it go differently.
 pub fn run(program: &Program, meddling: &Meddling, patience: usize) -> Ran {
+    watch(program, meddling, patience, |_| true)
+}
+
+/// The same, and `look` sees the world whenever everyone's waiting, until it doesn't want to go on.
+pub fn watch(program: &Program, meddling: &Meddling, patience: usize, mut look: impl FnMut(&World) -> bool) -> Ran {
     let mut machine = Machine::new(program);
     let mut world = World { breaks: meddling.breaks.clone(), ..World::default() };
     let mut quiet = false;
     let mut moments = 0;
     while moments < patience {
         settle(&mut machine, &mut world);
-        if machine.end().is_some() {
+        if !look(&world) || machine.end().is_some() {
             break;
         }
         if meddling.stops.contains(&moments) {
             machine.stop();
             settle(&mut machine, &mut world);
+            look(&world);
             if machine.end().is_some() {
                 moments += 1;
                 break;
@@ -176,7 +189,9 @@ fn settle(machine: &mut Machine, world: &mut World) {
     }
 }
 
-/// What's left out, in the words that would put it away.
+/// What's left out, in the words that would put it away, and what was said too late.
 pub fn left(world: &World) -> Vec<String> {
-    world.out.keys().map(|(kind, _)| format!("nobody said {}", words::how_to_put_away(kind))).collect()
+    let out = world.out.keys().map(|(kind, _)| format!("nobody said {}", words::how_to_put_away(kind)));
+    let late = world.late.iter().map(|at| format!("`{}` was said too late", world.heard[*at].1));
+    out.chain(late).collect()
 }

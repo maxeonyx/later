@@ -1,0 +1,17 @@
+# Everyone who calls is looked after, and whenever it's stopped they've all gone before the socket does
+fn serve(addr) {
+    let sock = listen(addr)
+    defer { sock shutdown await }
+
+    nursery {
+        loop {
+            let conn = sock accept await
+            spawn {
+                defer { conn close await }
+                conn handle-request await
+            }
+        }
+    }
+}
+
+serve("0.0.0.0:80")

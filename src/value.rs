@@ -25,6 +25,9 @@ pub enum Value {
     Failure(Rc<Failure>),
     /// Something that went wrong, which is thrown as soon as anything touches it.
     Err(Rc<Failure>),
+    /// A child was stopped, so this is what there is instead of what it would have given. It can be left alone, and
+    /// it goes wrong if anything uses it.
+    Missing(Rc<Failure>),
 }
 
 /// Something in the world. The ones that are always there are number 0.
@@ -96,7 +99,7 @@ impl Value {
             Value::Thing(thing) => format!("the {}", thing.kind),
             Value::Wait(_) => "something that needs an `await`".into(),
             Value::Task(_) => "a child".into(),
-            Value::Failure(_) | Value::Err(_) => "something that went wrong".into(),
+            Value::Failure(_) | Value::Err(_) | Value::Missing(_) => "something that went wrong".into(),
         }
     }
 
@@ -187,7 +190,7 @@ impl Display for Value {
                 }
                 write!(out, "]")
             }
-            Value::Failure(failure) | Value::Err(failure) => write!(out, "{}", failure.message),
+            Value::Failure(failure) | Value::Err(failure) | Value::Missing(failure) => write!(out, "{}", failure.message),
             Value::Thing(thing) => write!(out, "{}", thing.kind),
             other => write!(out, "<{}>", other.sort()),
         }

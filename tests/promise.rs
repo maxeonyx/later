@@ -60,19 +60,19 @@ impl Writer {
     }
 
     fn block(&mut self, around: Around, most: usize) {
-        let mut flames: Vec<String> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
         let mut out: Vec<&str> = Vec::new();
         for _ in 0..1 + self.dice.below(most) {
             if self.budget == 0 {
                 break;
             }
             self.budget -= 1;
-            self.statement(around, &mut flames, &mut out);
+            self.statement(around, &mut held, &mut out);
         }
         // Mostly tidy up by hand what has no `defer`.
-        for flame in flames {
+        for away in held {
             if self.dice.chance(85) {
-                self.line(around.depth, &format!("{flame} blow-out"));
+                self.line(around.depth, &away);
             }
         }
         for thing in out {
@@ -86,10 +86,42 @@ impl Writer {
         self.block(Around { depth: around.depth + 1, its_own: false, ..around }, most);
     }
 
-    fn statement(&mut self, around: Around, flames: &mut Vec<String>, out: &mut Vec<&'static str>) {
+    /// Put away on its last line, and by a handler for each way it might not get that far, like a transaction.
+    fn by_hand(&mut self, around: Around) {
+        let name = self.name();
+        let (gets, uses, last, early) = match self.dice.below(3) {
+            0 => ("open(\"x\")", "read", "close", "close"),
+            _ => ("db begin-transaction", "execute(\"x\")", "commit await", "rollback await"),
+        };
+        self.line(around.depth, &format!("let {name} = {gets}"));
+        let on_its_own = self.dice.chance(60);
+        let inside = if on_its_own { Around { depth: around.depth + 1, its_own: false, ..around } } else { around };
+        if on_its_own {
+            self.line(around.depth, "(");
+        }
+        let mut handlers = [format!("with cancel() {{ {name} {early} }}"), format!("with error(e) {{ {name} {early}; throw(e) }}")];
+        if self.dice.chance(50) {
+            handlers.reverse();
+        }
+        for handler in handlers {
+            if self.dice.chance(90) {
+                self.line(inside.depth, &handler);
+            }
+        }
+        self.line(inside.depth, &format!("{name} {uses} await"));
+        if self.dice.chance(40) {
+            self.block(inside, 2);
+        }
+        self.line(inside.depth, &format!("{name} {last}"));
+        if on_its_own {
+            self.line(around.depth, ")");
+        }
+    }
+
+    fn statement(&mut self, around: Around, held: &mut Vec<String>, out: &mut Vec<&'static str>) {
         let Around { depth, .. } = around;
         let nested = depth < 5;
-        match self.dice.below(29) {
+        match self.dice.below(37) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
                 self.line(depth, if thing == "light" { "light on" } else if thing == "tap" { "tap open" } else { "fridge open" });
@@ -127,7 +159,7 @@ impl Writer {
                         let name = self.fns.iter().find(|(_, takes)| *takes).unwrap().0.clone();
                         self.line(depth, &format!("{name}({flame})"));
                     }
-                    _ => flames.push(flame),
+                    _ => held.push(format!("{flame} blow-out")),
                 }
             }
             6..=8 => self.line(depth, "sleep(1) await"),
@@ -215,8 +247,15 @@ impl Writer {
                     3 => ("({", "} as it)", format!("{name}()")),
                     _ => ("spawn { {", "} }", format!("let {name} = {name} await; {name}()")),
                 };
-                let mutable = if self.dice.chance(20) { "mut " } else { "" };
-                self.line(depth, &format!("let {mutable}{name} = {before} sleep(1) await"));
+                let begins = match self.dice.below(6) {
+                    0 => "let mut ",
+                    1 => {
+                        self.line(depth, &format!("let mut {name} = nil"));
+                        ""
+                    }
+                    _ => "let ",
+                };
+                self.line(depth, &format!("{begins}{name} = {before} sleep(1) await"));
                 self.inside(Around { depth, in_nursery: around.in_nursery, in_fn: true, ..Around::default() }, 3);
                 self.line(depth, after);
                 self.line(depth, &call);
@@ -235,8 +274,64 @@ impl Writer {
                 self.line(depth, &format!("let {name} = spawn {{"));
                 self.inside(Around { depth, in_nursery: true, ..Around::default() }, 3);
                 self.line(depth, "}");
-                let wait = if self.dice.chance(30) { format!("defer {{ {name} await }}") } else { format!("{name} await") };
-                self.line(depth, &wait);
+                if self.dice.chance(20) {
+                    self.line(depth, &format!("{name} cancel"));
+                }
+                let answer = self.name();
+                match self.dice.below(4) {
+                    0 => self.line(depth, &format!("defer {{ {name} await }}")),
+                    1 => self.line(depth, &format!("let {answer} = {name} await")),
+                    _ => self.line(depth, &format!("{name} await")),
+                }
+            }
+            29 | 30 if nested => self.by_hand(around),
+            31 => {
+                let (name, knob) = (self.name(), self.knob(2));
+                self.line(depth, &format!("let {name} = 1 / {knob}"));
+            }
+            32 | 33 => {
+                let (socket, waiting, connection) = (self.name(), self.name(), self.name());
+                self.line(depth, &format!("let {socket} = listen(\"x\")"));
+                self.line(depth, &format!("defer {{ {socket} shutdown await }}"));
+                match self.dice.below(6) {
+                    0 => return self.line(depth, &format!("[{socket} accept].[0] await")),
+                    1 => {
+                        self.line(depth, &format!("let mut {waiting} = nil"));
+                        self.line(depth, &format!("{waiting} = {socket} accept"));
+                        return self.line(depth, &format!("{waiting} await"));
+                    }
+                    2 => {
+                        self.line(depth, &format!("let {waiting} = {socket} accept"));
+                        self.line(depth, &format!("let {connection} = {waiting} await"));
+                    }
+                    _ => self.line(depth, &format!("let {connection} = {socket} accept await")),
+                }
+                if self.dice.chance(60) {
+                    self.line(depth, &format!("defer {{ {connection} close await }}"));
+                } else {
+                    held.push(format!("{connection} close await"));
+                }
+            }
+            34 if nested && around.in_nursery => {
+                self.line(depth, "[");
+                for ms in 1..=2 {
+                    self.line(depth + 1, &format!("spawn {{ sleep({ms}) await"));
+                    self.inside(Around { depth: depth + 1, in_nursery: true, ..Around::default() }, 2);
+                    self.line(depth + 1, "},");
+                }
+                let which = if self.dice.chance(60) { "race" } else { "all" };
+                self.line(depth, &format!("] {which} await"));
+            }
+            // A child that's still using it.
+            35 if around.in_nursery => {
+                let file = self.name();
+                self.line(depth, &format!("let {file} = open(\"x\")"));
+                if self.dice.chance(60) {
+                    self.line(depth, &format!("defer {{ {file} close }}"));
+                } else {
+                    held.push(format!("{file} close"));
+                }
+                self.line(depth, &format!("spawn {{ sleep(1) await; {file} read await }}"));
             }
             _ => self.line(depth, "sleep(1) await"),
         }
@@ -296,8 +391,12 @@ fn every_way(text: &str, also: Option<usize>, runs: &mut usize) -> Option<String
         *runs += 1;
         let forgotten: Vec<&str> =
             ran.world.out.keys().filter(|thing| !ran.world.broken.contains(thing)).map(|(kind, _)| *kind).collect();
-        let bad = !forgotten.is_empty() || ran.end.is_none();
-        let trouble = bad.then(|| format!("{text}\n{meddling:?} left {forgotten:?}, and it {}", if ran.end.is_some() { "ended" } else { "never ended" }));
+        let late: Vec<&str> = ran.world.late.iter().map(|at| &*ran.world.heard[*at].1).collect();
+        // Only three people ever call, so tidying that waits for a fourth is still waiting.
+        let waiting = ran.quiet && ran.end.is_none() && ran.world.heard.iter().filter(|(_, said)| said == "socket accept").count() > 3;
+        let bad = !late.is_empty() || !waiting && (!forgotten.is_empty() || ran.end.is_none());
+        let ended = if ran.end.is_some() { "ended" } else { "never ended" };
+        let trouble = bad.then(|| format!("{text}\n{meddling:?} left {forgotten:?}, said {late:?} too late, and it {ended}"));
         (ran.moments, ran.world.heard.len(), trouble)
     };
     let (moments, _, trouble) = left(&Meddling::default());
@@ -351,9 +450,10 @@ fn what_starts_leaves_nothing_out_and_what_is_refused_would_have() {
             unexplained.push(format!("{seed} refused, and I can't see why:\n{}{}", texts[0], faults.join("\n")));
         }
     }
+    println!("{}", unexplained.join("\n\n"));
     println!("{started} started, {refused} refused, {} for no reason I could find; {runs} runs", unexplained.len());
     // It's allowed to be a little careful: it can't see that a `+` won't overflow, or that a line is never reached.
-    assert!(unexplained.len() * 50 <= refused, "{}", unexplained.join("\n\n"));
+    assert!(unexplained.len() * 50 <= refused, "that's more than one in fifty");
 }
 
 #[test]

@@ -1,0 +1,4 @@
+# This does nothing, until it's something else
+let mut next = { nil }
+next = { tap open }
+next()

@@ -1,0 +1,16 @@
+# The ones that lose are stopped, and don't get to finish
+nursery {
+    spawn {
+        sleep(50) await
+        print("after")
+    }
+    [
+        spawn {
+            sleep(100) await
+            print("too late")
+        },
+        sleep(100),
+        spawn { sleep(10) await },
+    ] race await
+    print("before")
+}
