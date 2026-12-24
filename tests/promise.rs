@@ -122,7 +122,7 @@ impl Writer {
     fn statement(&mut self, around: Around, held: &mut Vec<String>, out: &mut Vec<&'static str>) {
         let Around { depth, .. } = around;
         let nested = depth < 5;
-        match self.dice.below(37) {
+        match self.dice.below(38) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
                 self.line(
@@ -342,6 +342,26 @@ impl Writer {
                     held.push(format!("{file} close"));
                 }
                 self.line(depth, &format!("spawn {{ sleep(1) await; {file} read await }}"));
+            }
+            // A child that finishes holding something, perhaps when nobody's listening any more.
+            36 if around.in_nursery => {
+                let (child, got) = (self.name(), self.name());
+                let (gives, away) = [
+                    ("open(\"x\")", "close"),
+                    ("matchbox strike", "blow-out"),
+                    ("db begin-transaction", "rollback await"),
+                    ("sleep(1) await; open(\"x\")", "close"),
+                ][self.dice.below(4)];
+                if self.dice.chance(30) {
+                    let both = format!("[spawn {{ {gives} }}, sleep({})] race await", self.dice.below(3));
+                    return self.line(depth, &both);
+                }
+                self.line(depth, &format!("let {child} = spawn {{ {gives} }}"));
+                if self.dice.chance(60) {
+                    self.line(depth, "sleep(2) await");
+                }
+                self.line(depth, &format!("let {got} = {child} await"));
+                held.push(format!("{got} {away}"));
             }
             _ => self.line(depth, "sleep(1) await"),
         }
