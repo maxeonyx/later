@@ -142,8 +142,18 @@ impl Writer {
         // It might want it on its way out, too.
         let uses = if self.dice.chance(50) { format!("defer {{ {uses} }}; sleep(1) await") } else { uses };
         self.line(depth, &format!("let {reads} = {{ {uses} }}"));
-        let spawn = if self.dice.chance(50) { format!("lend({reads})") } else { format!("spawn {{ {uses} }}") };
+        let spawn = match self.dice.below(6) {
+            // The child has a child too, in the same nursery, and could be gone before it.
+            0 => format!("spawn {{ lend({reads}) }}"),
+            1 => format!("spawn {{ spawn {{ {uses} }} }}"),
+            2 | 3 => format!("lend({reads})"),
+            _ => format!("spawn {{ {uses} }}"),
+        };
         self.line(depth, &format!("let {child} = {spawn}"));
+        // A function that spawns could go wrong before the `defer`s are reached.
+        if spawn.starts_with("spawn") && self.dice.chance(40) {
+            return self.waits_first(depth, &child, &away);
+        }
         let waited = match self.dice.below(8) {
             // It's a different child, though it began in the same place.
             0 => {
@@ -179,10 +189,37 @@ impl Writer {
         self.line(depth, ")");
     }
 
+    /// The shortest way to wait for a child and then put away what it was lent.
+    fn waits_first(&mut self, depth: usize, child: &str, away: &str) {
+        self.line(depth, "(");
+        self.line(depth + 1, &format!("defer {{ {away} }}"));
+        if self.dice.chance(90) {
+            self.line(depth + 1, &format!("defer {{ {child} await }}"));
+        }
+        self.line(depth + 1, "sleep(1) await");
+        self.line(depth, ")");
+    }
+
+    /// Two children wait for each other, and use the same thing. One of them is told, and goes on.
+    fn ring(&mut self, depth: usize) {
+        let (_, uses, away) = self.lends(depth);
+        let (first, other) = (self.name(), self.name());
+        self.line(depth, &format!("defer {{ {away} }}"));
+        self.line(depth, &format!("let mut {other} = nil"));
+        self.line(depth, "nursery {");
+        self.line(depth + 1, &format!("let {first} = spawn {{ {other} await; {uses} }}"));
+        self.line(depth + 1, &format!("{other} = spawn {{"));
+        self.line(depth + 2, &format!("( with error(e) {{ nil }}; {first} await )"));
+        let then = if self.dice.chance(70) { format!("spawn {{ {uses} }}") } else { "sleep(1) await".into() };
+        self.line(depth + 2, &then);
+        self.line(depth + 1, "}");
+        self.line(depth, "}");
+    }
+
     fn statement(&mut self, around: Around, held: &mut Vec<String>, out: &mut Vec<&'static str>) {
         let Around { depth, .. } = around;
         let nested = depth < 5;
-        match self.dice.below(50) {
+        match self.dice.below(52) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
                 self.line(
@@ -269,7 +306,7 @@ impl Writer {
             }
             18 if nested => {
                 self.line(depth, "defer {");
-                self.inside(Around { depth, ..Around::default() }, 2);
+                self.inside(Around { depth, in_nursery: around.in_nursery && !around.its_own, ..Around::default() }, 2);
                 self.line(depth, "}");
             }
             19 if nested => {
@@ -283,7 +320,7 @@ impl Writer {
             }
             20 if nested => {
                 self.line(depth, "with cancel() {");
-                self.inside(Around { depth, ..Around::default() }, 2);
+                self.inside(Around { depth, in_nursery: around.in_nursery && !around.its_own, ..Around::default() }, 2);
                 self.line(depth, "}");
             }
             21 if around.in_loop => {
@@ -463,7 +500,8 @@ impl Writer {
                 };
                 self.line(depth, &how);
             }
-            44 | 45 if around.in_nursery => self.gets_back(around),
+            44 | 45 | 50 if around.in_nursery => self.gets_back(around),
+            51 if nested => self.ring(depth),
             // Two at once.
             46 | 47 => {
                 let two = |dice: &mut Dice| {

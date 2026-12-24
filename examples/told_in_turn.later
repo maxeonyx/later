@@ -9,10 +9,9 @@ nursery {
                 parent await
             }
             (
-                with cancel() { defer { file close }; child await }
-                with error(e) { file close; throw(e) }
-                child await
-                file close
+                defer { file close }
+                defer { child await }
+                nil
             )
         }
     }

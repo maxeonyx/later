@@ -116,10 +116,11 @@ impl Wait {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Hold {
+    /// It's this task's to deal with. A child is held by whoever spawned it: only they can be sure it's over when they've
+    /// waited for it. Anybody else could be told that everyone's waiting for each other.
     Held,
     /// These children might be using it, until they've been waited for, or their nursery ends.
     Lent(BTreeSet<Place>),
-    /// A child's always gone, since there's nothing to deal with. It's only here so another can't be taken for it.
     Gone,
 }
 
@@ -258,10 +259,12 @@ struct Check {
     neighbours: BTreeMap<(Env<Kind>, *const Vec<Rc<Function>>), Env<Kind>>,
     /// The things that somebody deals with somewhere, by where they came from, and each word that does it.
     dealt: BTreeMap<(&'static str, Span), BTreeMap<Span, Dealt>>,
+    /// What a `let` took from another name: where, and the name that has it now.
+    moved: BTreeMap<Place, (Span, Name)>,
     /// Where nurseries wait for their children.
     braces: BTreeSet<Span>,
-    /// The `defer` or `with` being followed, if there's one.
-    after: Option<After>,
+    /// The `defer`s and `with`s being followed, each inside the one before.
+    after: Vec<After>,
     /// The word that what's being worked out is for.
     saying: Option<Name>,
     /// The kinds that somebody would have put away, if they'd waited for it.
@@ -504,10 +507,9 @@ impl Check {
             match (&with.catches, &way) {
                 (Catches::Error(name), Way::Failed) => {
                     let env = self.naming(env, name, Some(Kind::Plain));
-                    let after =
-                        self.after.replace(After { when: Some(("If this goes wrong", at.span)), state: left.clone() });
+                    self.after.push(After { when: Some(("If this goes wrong", at.span)), state: left.clone() });
                     paths.extend(self.block(&with.body, &env, &left, ways, None));
-                    self.after = after;
+                    self.after.pop();
                 }
                 (Catches::Cancel, Way::Stopped) => {
                     for (state, wrong) in self.tidy(&with.body, env, &left, Some(("If it's stopped here", at.span))) {
@@ -559,6 +561,7 @@ impl Check {
                         if path.state.tried.remove(place) {
                             path.state.tried.insert(moved.clone());
                         }
+                        self.moved.insert(place.clone(), (value.span, name.clone()));
                         kind = Kind::Held(moved);
                     } else if kind == Kind::Truth && unsure.contains(&path.env) {
                         kind = Kind::Plain;
@@ -621,11 +624,11 @@ impl Check {
         when: Option<(&'static str, Span)>,
     ) -> Vec<(State, Option<At>)> {
         let shielded = std::mem::replace(&mut self.shielded, true);
-        let outside = self.after.replace(After { when, state: state.clone() });
+        self.after.push(After { when, state: state.clone() });
         let mut ways = Ways::default();
         let paths = self.block(body, env, state, &mut ways, None);
         self.shielded = shielded;
-        self.after = outside;
+        self.after.pop();
         let mut after = BTreeSet::new();
         for path in paths {
             self.unawaited(&path.kind);
@@ -675,10 +678,7 @@ impl Check {
                 path(kind)
             }
             Tree::Flow => match env.flow() {
-                Some(kind) => {
-                    self.touches(&kind);
-                    path(kind)
-                }
+                Some(kind) => path(kind),
                 None => {
                     ways.add(Way::Failed, state.clone(), expr.span);
                     Vec::new()
@@ -809,24 +809,29 @@ impl Check {
     /// A child takes over whatever it deals with. The rest it can only use, while its parent holds on to it.
     fn spawn(&mut self, body: &Block, env: &Env<Kind>, state: &State, span: Span) -> (Place, State) {
         let (trouble, touched) = (self.trouble.clone(), std::mem::take(&mut self.touched));
-        let mut ways = self.child(body, env, state);
+        // Its parent's children aren't its own. Saying so now saves following it again just for them.
+        let mut given = state.clone();
+        for (_, hold) in given.held.iter_mut().filter(|(place, _)| place.kind == CHILD) {
+            *hold = lent(hold, &PARENT);
+        }
+        let mut ways = self.child(body, env, &given);
         let ends: Vec<&State> = ways.0.keys().map(|(_, state)| state).collect();
         let moved = |place: &Place| ends.iter().any(|end| end.held.get(place) == Some(&Hold::Gone));
         let mut theirs = State { tried: state.tried.clone(), ..State::default() };
-        for (place, hold) in &state.held {
+        for (place, hold) in &given.held {
             let hold = if *hold == Hold::Held && moved(place) { Hold::Held } else { lent(hold, &PARENT) };
             theirs.held.insert(place.clone(), hold);
         }
         theirs.out = state.out.clone();
         theirs.out.retain(|kind, _| ends.iter().all(|end| !end.out.contains_key(kind)));
-        if theirs != *state {
+        if theirs != given {
             self.trouble = trouble;
             ways = self.child(body, env, &theirs);
         }
         self.all_in(&ways);
         for ((way, end), (at, _)) in &ways.0 {
-            for (place, hold) in &end.held {
-                if *hold == Hold::Held {
+            for (place, _) in end.held.iter().filter(|(_, hold)| **hold != Hold::Gone) {
+                if theirs.held.get(place) == Some(&Hold::Held) {
                     self.trouble.leak(place.kind, place.at, way.clone(), *at);
                 }
             }
@@ -841,8 +846,14 @@ impl Check {
             } else if self.touched.contains(place) {
                 *hold = lent(hold, &child);
             }
+            // It might have left something with a child of its own, and nobody here can wait for that.
+            for end in ways.0.keys().filter_map(|(_, end)| end.held.get(place)) {
+                for left in new_children(&theirs.held[place], end) {
+                    *hold = lent(hold, &Place { copy: ANY, ..left });
+                }
+            }
         }
-        ours.held.insert(child.clone(), Hold::Gone);
+        ours.held.insert(child.clone(), Hold::Held);
         self.touched.extend(touched);
         (child, ours)
     }
@@ -927,11 +938,14 @@ impl Check {
                     if !self.shielded {
                         ways.add(Way::Stopped, state.clone(), span);
                     }
-                    // Whether it went well or not, it's over. Only a stop leaves here while it might still be going.
-                    let mut state = state.clone();
-                    give_back(&mut state, |other| *other != child);
-                    let after = |kind| Path { kind, state: state.clone(), env: env.clone() };
-                    vec![after(Kind::Err), after(Kind::Missing), after(Kind::Plain)]
+                    // It's over, unless there's been a stop. If it's somebody else's child, and this goes wrong, it might
+                    // be because everyone's waiting for each other, and then it's still going.
+                    let mut over = state.clone();
+                    give_back(&mut over, |other| *other != child);
+                    let own = state.held.get(&child) == Some(&Hold::Held);
+                    let wrong = if own { over.clone() } else { state.clone() };
+                    let after = |kind, state| Path { kind, state, env: env.clone() };
+                    vec![after(Kind::Err, wrong), after(Kind::Missing, over.clone()), after(Kind::Plain, over)]
                 }
                 Kind::Together(kinds, rush) => {
                     let after = self.together(&kinds, rush, span, state, ways);
@@ -1044,6 +1058,7 @@ impl Check {
                 ways.add(Way::Failed, state.clone(), span);
                 return vec![(Kind::Wait(wait.clone()), state.clone())];
             }
+            ("cancel", [Kind::Child(_)]) => return vec![(Kind::Plain, state.clone())],
             _ => {}
         }
         if words::BUILT_IN.contains(&&**name) {
@@ -1101,7 +1116,7 @@ impl Check {
         state: &State,
     ) -> Vec<(Kind, State)> {
         let mut after = state.clone();
-        let dealt = Dealt { word, in_defer: self.after.as_ref().is_some_and(|after| after.when.is_none()) };
+        let dealt = Dealt { word, in_defer: self.after.last().is_some_and(|after| after.when.is_none()) };
         let (put_away, used) = if word.leaves == Leaves::Away { (held, None) } else { (None, held) };
         for place in takes.into_iter().chain(put_away) {
             let again = after.tried.remove(place);
@@ -1109,14 +1124,14 @@ impl Check {
                 None | Some(Hold::Gone) if !again => {
                     self.fault(span, format!("The {} has already been dealt with.", place.kind))
                 }
-                Some(Hold::Lent(children)) => self.still_using(&children, place, span),
+                Some(Hold::Lent(children)) => self.still_using(word, &children, place, span),
                 _ => drop(self.dealt.entry((place.kind, place.at)).or_default().insert(span, dealt)),
             }
         }
         if let Some(place) = used {
             match after.held.get(place) {
                 Some(Hold::Lent(children)) if word.alone && children.iter().any(|child| *child != PARENT) => {
-                    self.still_using(children, place, span);
+                    self.still_using(word, children, place, span);
                 }
                 Some(Hold::Held | Hold::Lent(_)) => {}
                 _ => self.fault(span, format!("The {} has already been dealt with.", place.kind)),
@@ -1346,11 +1361,16 @@ impl Check {
 
     /// This names what's already been dealt with. In a `defer` or a `with`, it can be some other line that's to blame.
     fn too_late(&mut self, name: &Name, place: &Place, at: Span) {
+        if let Some((from, to)) = self.moved.get(place) {
+            let message = format!("`{name}` has already been moved to `{to}`.");
+            self.trouble.faults.insert(Fault::new(at, message).from(*from));
+            return;
+        }
         let words = self.dealt.get(&(place.kind, place.at)).cloned().unwrap_or_default();
         let others: Vec<(Span, Dealt)> = words.into_iter().filter(|(from, _)| from.to(at) != *from).collect();
         let nearest = |to: Span| others.iter().rfind(|(from, _)| *from < to).or(others.first());
         let as_written = |word: &str| format!("`{name} {word}`");
-        let after = self.after.as_ref().filter(|after| gone(&after.state, place));
+        let after = self.after.iter().find(|after| gone(&after.state, place));
         let later = others.last().filter(|(from, _)| *from > at);
         let fault = match (after.map(|after| after.when), later) {
             (Some(Some((when, span))), _) => {
@@ -1397,16 +1417,37 @@ impl Check {
     fn useless(&mut self, name: &Name, place: &Place, at: Span) {
         let words = self.dealt.get(&(place.kind, place.at)).into_iter().flat_map(BTreeMap::keys).copied();
         let nearest = words.clone().rfind(|from| *from < at).or(words.last()).unwrap_or(place.at);
+        let (from, what) = match self.moved.get(place) {
+            Some((from, to)) => (*from, format!("moved to `{to}`")),
+            None => (nearest, "dealt with".into()),
+        };
         let this = if at.start < PRELUDE { format!("`{name}`") } else { "This".into() };
-        let message = format!("{this} needs the {}, which has already been dealt with.", place.kind);
-        self.trouble.faults.insert(Fault::new(at, message).from(nearest));
+        let message = format!("{this} needs the {}, which has already been {what}.", place.kind);
+        self.trouble.faults.insert(Fault::new(at, message).from(from));
     }
 
-    fn still_using(&mut self, children: &BTreeSet<Place>, place: &Place, span: Span) {
-        let message = format!("A child might still be using the {} here.", place.kind);
-        let fault = Fault::new(span, message);
-        let child = children.iter().find(|child| **child != PARENT);
-        self.trouble.faults.insert(if let Some(child) = child { fault.from(child.at) } else { fault });
+    fn still_using(&mut self, word: &Word, children: &BTreeSet<Place>, place: &Place, span: Span) {
+        let Word { on, name, .. } = word;
+        // One that can't be waited for is what most needs saying.
+        let Some(child) = children.iter().filter(|child| **child != PARENT).max_by_key(|child| child.copy) else {
+            return self.fault(span, format!("This child only borrowed the {on}, so it can't `{name}` it."));
+        };
+        let help = if child.copy == ANY {
+            "Nobody here can wait for it, but a `nursery` around it would.".into()
+        } else if words::how_to_put_away(on) == word.shown() {
+            let waits = if word.waits { " await" } else { "" };
+            format!("Write `defer {{ {on} {name}{waits} }}` and then `defer {{ child await }}`.")
+        } else {
+            "Wait for it first, with `child await`.".into()
+        };
+        let fault = match self.after.iter().rev().find_map(|after| after.when) {
+            Some((when, at)) => Fault::new(
+                at,
+                format!("{when}, it's too soon for `{on} {name}`: a child might still be using it. {help}"),
+            ),
+            None => Fault::new(span, format!("A child might still be using the {} here. {help}", place.kind)),
+        };
+        self.trouble.faults.insert(fault.from(child.at));
     }
 }
 
@@ -1443,6 +1484,13 @@ fn lent(hold: &Hold, child: &Place) -> Hold {
     };
     children.insert(child.clone());
     Hold::Lent(children)
+}
+
+/// Those that have it now, and didn't before.
+fn new_children(before: &Hold, now: &Hold) -> Vec<Place> {
+    let Hold::Lent(now) = now else { return Vec::new() };
+    let had = |child: &&Place| matches!(before, Hold::Lent(before) if before.contains(child));
+    now.iter().filter(|child| !had(child)).cloned().collect()
 }
 
 fn rename_child(state: &mut State, from: &Place, to: &Place) {

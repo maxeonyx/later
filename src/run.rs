@@ -42,6 +42,8 @@ pub struct Machine {
     asked: u32,
     events: Vec<Event>,
     end: Option<End>,
+    /// Somebody's been marked as stopped since everyone was last told.
+    marked: bool,
 }
 
 struct Task {
@@ -198,7 +200,7 @@ impl Machine {
     pub fn new(program: &Program) -> Machine {
         let env = Env::default().functions(&program.prelude);
         let root = Task::new(None, 0, Next::Enter(program.body.clone(), env));
-        Machine { tasks: BTreeMap::from([(0, root)]), count: 1, asked: 0, events: Vec::new(), end: None }
+        Machine { tasks: BTreeMap::from([(0, root)]), count: 1, asked: 0, events: Vec::new(), end: None, marked: false }
     }
 
     pub fn end(&self) -> Option<&End> {
@@ -214,6 +216,10 @@ impl Machine {
                 if handle.end.borrow().is_none() {
                     self.tasks.insert(id, task);
                 }
+                // Only now is everyone where they can be found, whoever it was that stopped them.
+                if std::mem::take(&mut self.marked) {
+                    self.spread();
+                }
             }
             if !self.stuck() {
                 return std::mem::take(&mut self.events);
@@ -221,20 +227,48 @@ impl Machine {
         }
     }
 
-    /// If all that anyone's waiting for is each other, nobody will ever come, and one of them is told so. It's one that
-    /// waits for someone older. There always is one, and whoever waits for a child of their own is never told it's over
-    /// when it isn't.
+    /// If all that anyone's waiting for is each other, nobody will ever come, and one of them is told so. Going from each
+    /// to whoever they're waiting for comes round in the end, and the one that's told is in that ring, and waits there
+    /// for someone older. There always is one, and whoever waits for a child of their own is never told it's over when it
+    /// isn't.
     fn stuck(&mut self) -> bool {
         if self.tasks.values().any(|task| matches!(task.state, State::Waiting(For::World { .. } | For::Turn(_)))) {
             return false;
         }
-        let told = self.tasks.iter_mut().find_map(|(id, task)| match &task.state {
-            State::Waiting(For::Task(handle, span)) if handle.id <= *id => Some((*span, task)),
-            _ => None,
-        });
-        let Some((span, task)) = told else { return false };
+        let Some(first) = self.tasks.keys().next() else { return false };
+        let mut ring = vec![*first];
+        loop {
+            let id = ring[ring.len() - 1];
+            let task = &self.tasks[&id];
+            let theirs = |(_, child): &(&usize, &Task)| child.parent == Some((id, task.frames.len() - 1));
+            let next = match &task.state {
+                State::Waiting(For::Task(handle, _)) => handle.id,
+                _ => *self.tasks.iter().find(theirs).expect("it's waiting for a child").0,
+            };
+            if let Some(round) = ring.iter().position(|id| *id == next) {
+                ring.drain(..round);
+                break;
+            }
+            ring.push(next);
+        }
+        let (id, span) = ring
+            .iter()
+            .find_map(|id| match &self.tasks[id].state {
+                State::Waiting(For::Task(handle, span)) if handle.id <= self.who(*id) => Some((*id, *span)),
+                _ => None,
+            })
+            .expect("a child is younger than its parent, so somebody waits for someone older");
+        let task = self.tasks.get_mut(&id).expect("it was found just now");
         task.state = ready(Next::Give(Value::Err(failure(task, span, "Everyone here is waiting for each other."))));
         true
+    }
+
+    /// Who's really waiting. Each wait in an `all` or a `race` has a task to itself, for whoever wrote it.
+    fn who(&self, id: usize) -> usize {
+        match self.tasks[&id].parent {
+            Some((up, depth)) if matches!(self.tasks[&up].frames[depth], Frame::Together { .. }) => self.who(up),
+            _ => id,
+        }
     }
 
     fn take(&mut self, wanted: impl Fn(&State) -> bool) -> Option<(usize, Task)> {
@@ -561,6 +595,7 @@ impl Machine {
                     _ => {}
                 }
                 if children.here > 0 {
+                    self.marked |= children.stopped;
                     *leaving = Some(exit);
                     self.tell(block.brace(), |span| Event::At { task: id, span });
                     return State::Waiting(For::Children);
@@ -656,7 +691,7 @@ impl Machine {
             }
         }
         self.join(task.parent);
-        self.spread();
+        self.marked = true;
         State::Waiting(For::Children)
     }
 
@@ -904,8 +939,8 @@ impl Machine {
                         task.stopped = true;
                     } else if let Some(other) = self.tasks.get_mut(&handle.id) {
                         other.stopped = true;
-                        self.spread();
                     }
+                    self.marked = true;
                     ready(Next::Give(Value::Nil))
                 }
                 Err(message) => fail(task, span, message),

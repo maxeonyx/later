@@ -3,11 +3,10 @@ let file = open("data.txt")
 nursery {
     let reading = spawn { file read await }
     (
-        # Stopped here, the child might still be reading, so wait for it first
-        with cancel() { defer { file close }; reading await }
-        with error(e) { file close; throw(e) }
-        reading await
-        file close
+        # Last to first, whatever happens: wait for the child, and then close the file
+        defer { file close }
+        defer { reading await }
+        print("reading")
     )
     print("closed")
     sleep(1000) await

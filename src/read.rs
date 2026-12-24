@@ -313,6 +313,16 @@ impl Inside {
         Inside { nursery: if self.nursery == Nursery::Own { Nursery::Around } else { self.nursery }, ..self }
     }
 
+    /// In a `defer` or a `with` here. A nursery's own runs once the children have gone, and it's shut.
+    fn after(self) -> Inside {
+        Inside { nursery: if self.nursery == Nursery::Own { Nursery::None } else { self.nursery }, ..self }
+    }
+
+    /// The same, when nothing can jump out of it.
+    fn tidying(self, walled: &'static str) -> Inside {
+        Inside { nursery: self.after().nursery, walled: Some(walled), ..Inside::default() }
+    }
+
     /// In a function written here.
     fn function(self) -> Inside {
         let nursery = if self.nursery == Nursery::None { Nursery::None } else { Nursery::Perhaps };
@@ -595,8 +605,7 @@ impl Reader {
             }
             "defer" => {
                 self.next();
-                let inside = Inside { walled: Some("a `defer`"), ..Inside::default() };
-                Ok(Does::Defer(self.block(inside)?))
+                Ok(Does::Defer(self.block(self.inside.tidying("a `defer`"))?))
             }
             "with" => {
                 self.next();
@@ -605,12 +614,9 @@ impl Reader {
                 let (catches, inside) = match &*effect {
                     "error" => {
                         let name = self.name("I need a name for what went wrong, like `error(e)`.")?;
-                        // In a nursery's own block this runs once the children have gone, and it's shut.
-                        let nursery =
-                            if self.inside.nursery == Nursery::Own { Nursery::None } else { self.inside.nursery };
-                        (Catches::Error(name), Inside { nursery, ..self.inside })
+                        (Catches::Error(name), self.inside.after())
                     }
-                    "cancel" => (Catches::Cancel, Inside { walled: Some("a `with cancel()`"), ..Inside::default() }),
+                    "cancel" => (Catches::Cancel, self.inside.tidying("a `with cancel()`")),
                     _ => {
                         return Err(Fault::new(
                             start.span.to(self.last()),

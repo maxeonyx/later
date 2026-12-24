@@ -56,12 +56,12 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **What does a second stop do?** Nothing.
 - **Can tidying be stopped?** No, so a `defer` that never ends is the one thing that can't be. A stop waits for a `defer` or a `with cancel()` to finish, and so does an `await` on a word that puts something away, wherever it is.
 - **Can `with cancel()` refuse a stop?** No. Its body runs on the way out, and then the stop goes on.
-- **What if everyone's waiting for something that will never come?** If it's each other, that's something that went wrong. One of them is told, and then whoever still can't go on, so even a `defer` gets to its end. It's always one that waits for somebody older, so whoever waits for their own child is never told while it's still going. If it's the world, whoever runs the program notices and stops it.
+- **What if everyone's waiting for something that will never come?** If it's each other, that's something that went wrong. One of them is told, and then whoever still can't go on, so even a `defer` gets to its end. Whoever's told is one of those going round in the ring, and waits for somebody older, so whoever waits for their own child is never told while it's still going, in an `all` or not. If it's the world, whoever runs the program notices and stops it.
 
 **Children**
 
 - **Which goes first, a nursery's own `defer`s or its children?** The children. So what a nursery puts out stays out for as long as they might need it.
-- **What if a child fails?** Its siblings are stopped, and the nursery fails with what went wrong once they've all gone.
+- **What if a child fails, or a line of the nursery's own?** Everyone in it is stopped there and then, however long they'd have been, and the nursery fails with what went wrong once they've all gone.
 - **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent gets back when the child's been awaited or the nursery's done. What a child puts out, it puts away itself.
 - **What does a stopped child give?** Nothing. Waiting for it is fine, as `cancel_catch` and `cancel_loop` do, and using what it gave goes wrong: "This child was stopped, so there's nothing for it to give."
 - **What does a `race` stop?** The children that are in it. In `[[a] all, sleep(10)] race` that's only the waiting for `a`, so `a` goes on after it's lost.
@@ -69,7 +69,7 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **How do you give up on something, then?** `sock accept within(1000) await`. It's one wait that ends one way: the connection came and it's yours, or this went wrong and nobody picked up. Nothing that's being put away can be given up on.
 - **What does `all` do with what's being put away?** It's always started, and it always finishes, whatever goes wrong with the others and whenever the stop comes. `race` is the same.
 - **Whose light is it?** Nobody's. The check knows that the light's on, and not who put it on. So two children can both say `light on`, and the first to finish leaves the other in the dark.
-- **Can a child be sent to a nursery that's shut?** Not from a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
+- **Can a child be sent to a nursery that's shut?** Not from a `defer` or a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
 
 **When things go wrong**
 
@@ -84,7 +84,8 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **What can a function mention?** Anything. It leans on what it mentions, so it's no use once that's gone, and it can go wherever that could go: a name, an argument, a result, or a child. It can put it away too, once. `closure_linear` says a function can't mention a file at all, and `closure_borrow` says it can. The second is what runs.
 - **Can it outlive what it leans on?** No. A function that needs a file can't leave the block that closes it, even if nobody would ever call it.
 - **Is something still lent after it's moved?** `let b = a` leaves `a` empty, so a function that mentions `a` is no use after that. A child that's using it can go on.
-- **When does a child give back what it borrowed?** When it's been awaited, whether that went well or not. But if you're stopped while you wait, the child might still be going, so a `with cancel()` that wants the file has to wait again: `with cancel() { defer { file close }; reading await }`. It's the wait on the child itself, or an `all` with it in, that counts. A function that remembers the child, or a `race`, doesn't.
+- **When does a child give back what it borrowed?** When it's been awaited, whether that went well or not. But if you're stopped while you wait, the child might still be going, and the same goes for waiting for somebody else's child, if this goes wrong because everyone's waiting for each other. `defer { file close }` and then `defer { reading await }` waits whatever happens, since nothing gets out of a `defer` early. It's the wait on the child itself that counts, or an `all` with it in that goes well. A function that remembers the child, or a `race`, doesn't.
+- **What if a child leaves a child of its own behind?** They're in the same nursery, so it can. What it lent to that one comes back when the nursery's done, and not when the first is awaited. A `nursery` around it, inside the first, brings it back sooner.
 - **Who can use one thing at the same time?** Two children can both read a file, or both `accept` on a socket. Nobody else can `execute` on a transaction, or `handle-request` on a connection, while a child might be. Which words need to be alone is marked where the words are, in `words.rs`. Nothing else can meet: a stop or another child only gets in at a wait, so nobody finds a number or a list half changed.
 
 **What must be dealt with**
@@ -123,6 +124,8 @@ Honest programs that the core still refuses, because what would let them start i
 - a pool: things to be dealt with, kept in a list
 - a function that calls itself with a new function each time, when that leans on something
 - a child that gives back a connection to a parent that's certainly waiting for it
+- a child that gives back a child of its own, to be waited for, so that what that one borrowed comes back before the nursery's done
+- a list of children from a `map` that all borrow one thing, wanted back before the nursery's done
 
 ### Phase 1: Basic Parsing & Interpretation
 - [x] Numbers, text with `{}` in it, identifiers (kebab-case), operators

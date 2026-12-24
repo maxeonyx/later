@@ -184,8 +184,23 @@ fn a_message_says_what_to_write() {
         ),
         (
             "let file = open(\"x\")\nnursery {\nspawn { file read await }\nfile close\n}",
-            "A child might still be using the file here.",
-            "let file = open(\"x\")\ndefer { file close }\nnursery {\nspawn { file read await }\n}",
+            "A child might still be using the file here. Write `defer { file close }` and then `defer { child await }`.",
+            "let file = open(\"x\")\nnursery {\nlet child = spawn { file read await }\n(\ndefer { file close }\ndefer { child await }\nnil\n)\n}",
+        ),
+        (
+            "let file = open(\"x\")\nnursery {\nlet reads = [1, 2] map({ spawn { file read await } })\nreads all await\nfile close\n}",
+            "A child might still be using the file here. Nobody here can wait for it, but a `nursery` around it would.",
+            "let file = open(\"x\")\ndefer { file close }\nnursery {\nlet reads = [1, 2] map({ spawn { file read await } })\nreads all await\n}",
+        ),
+        (
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\nlet child = spawn { tx execute(1) await }\ntx execute(2) await\n}",
+            "A child might still be using the transaction here. Wait for it first, with `child await`.",
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\nlet child = spawn { tx execute(1) await }\nchild await\ntx execute(2) await\n}",
+        ),
+        (
+            "let file = open(\"x\")\nnursery {\nlet child = spawn { file read await }\nspawn { child await; file close }\n}",
+            "This child only borrowed the file, so it can't `close` it.",
+            "let file = open(\"x\")\nnursery {\nspawn { defer { file close }; file read await }\n}",
         ),
         (
             "let file = open(\"x\")\n(\nwith error(e) { print(e) }\nfile close\n)\nfile close",
@@ -273,6 +288,29 @@ fn a_message_is_about_the_right_line() {
             "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith error(e) { light off; throw(e) }\n[child, tap close] all await\nlight off\n}",
             "line 5: If it's stopped here, nobody says `light off`. (from line 3)",
         ),
+        // It's the `race` that could get to the handler too soon, and not the `cancel`, which can't go wrong.
+        (
+            "let file = open(\"a\")\nnursery {\nlet reading = spawn { file read await }\n(\nwith cancel() { defer { file close }; reading await }\nwith error(e) { file close; throw(e) }\n[reading, sleep(9)] race await\nreading cancel\nreading await\nfile close\n)\n}",
+            "line 7: If this goes wrong, it's too soon for `file close`: a child might still be using it. Write `defer { file close }` and then `defer { child await }`. (from line 3)",
+        ),
+        // It's between the two handlers, and the last line is innocent.
+        (
+            "let file = open(\"a\")\nnursery {\nlet a = spawn { file read await }\n(\nwith cancel() { defer { file close }; a await }\nwith error(e) { defer { file close }; a await; throw(e) }\nsleep(1) await\na await\nfile close\n)\n}",
+            "line 6: If it's stopped here, it's too late for `file close`: a `defer` deals with `file` first. (from line 5)\nline 7: If this goes wrong, it's too soon for `file close`: a child might still be using it. Write `defer { file close }` and then `defer { child await }`. (from line 3)",
+        ),
+        (
+            "let a = open(\"a\")\ndefer { a close }\nlet b = a\nb read await\nb close",
+            "line 2: `a` has already been moved to `b`. (from line 3)",
+        ),
+        (
+            "let a = open(\"a\")\ndefer { a close }\nnursery {\nspawn {\nlet file = a\ndefer { file close }\nfile read await\n}\n}",
+            "line 2: `a` has already been moved to `file`. (from line 5)",
+        ),
+        // Handed over, it's the child's to put away on every way out, and lending it to another isn't that.
+        (
+            "let file = open(\"a\")\nlet k = 1\nnursery {\nspawn {\nif k == 1 { spawn { file read await } } else { file close }\n}\n}",
+            "line 1: It can get to the end, and nobody's said `file close`.",
+        ),
         // On the way out by a `break`, a nursery still waits.
         (
             "loop {\nlight on\nwith error(e) { light off; throw(e) }\nnursery {\nspawn { sleep(1) await }\nbreak\n}\n}\nlight off",
@@ -285,7 +323,62 @@ fn a_message_is_about_the_right_line() {
     ];
     for (text, says) in all {
         let said: Vec<String> = faults(text).iter().map(|fault| fault.show(text)).collect();
-        assert_eq!(said, [says], "{text}");
+        assert_eq!(said.join("\n"), says, "{text}");
+    }
+}
+
+/// Whoever marks somebody as stopped, everyone that reaches is told there and then, however long they'd have been.
+#[test]
+fn a_stop_reaches_everyone_at_once() {
+    let long = "spawn { sleep(100000) await }";
+    let all = [
+        format!("nursery {{\n{long}\nkettle fill await\n}}"),
+        format!("nursery {{\n{long}\nthrow(1)\n}}"),
+        format!("nursery {{\n{long}\nspawn {{ throw(1) }}\n}}"),
+        // Whoever it is stops themselves, and then somebody they belong to.
+        format!("let mut me = nil\nnursery {{ me = spawn {{ nursery {{ {long}; sleep(1) await; me cancel }} }} }}"),
+        format!(
+            "let mut up = nil\nnursery {{ up = spawn {{ nursery {{ spawn {{ nursery {{ {long}; sleep(1) await; up cancel }} }} }} }} }}"
+        ),
+        format!("nursery {{ [spawn {{ nursery {{ {long} }} }}, sleep(1)] race await }}"),
+    ];
+    for text in all {
+        let program = later::read(&text).expect("it reads");
+        assert_eq!(later::check(&program), Ok(()), "{text}");
+        let wrong = if text.contains("kettle") { Some(0) } else { None };
+        let ran = run(&program, &Meddling { breaks: wrong.into_iter().collect(), ..Meddling::default() }, 1000);
+        assert!(ran.end.is_some() && ran.world.now < 10_000, "it took {}:\n{text}", ran.world.now);
+    }
+}
+
+/// When everyone's waiting for each other, whoever's told is in the ring, and isn't waiting for a child of their own.
+#[test]
+fn only_one_in_the_ring_is_told() {
+    let told = |name: &str| format!("with error(e) {{ print(\"{name} told\") }}");
+    let all = [
+        (
+            format!(
+                "let mut c = nil\nnursery {{\nlet mine = spawn {{\nsleep(1) await\nnursery {{ spawn {{ {}; c await }} }}\n}}\nc = mine\n[mine] all await\nprint(\"fine\")\n}}",
+                told("d")
+            ),
+            ["d told", "fine"].to_vec(),
+        ),
+        (
+            format!(
+                "let mut b = nil\nnursery {{\nlet a = spawn {{ b await }}\nspawn {{ {}; a await }}\nb = spawn {{ {}; a await }}\n}}",
+                told("bystander"),
+                told("b")
+            ),
+            ["b told"].to_vec(),
+        ),
+    ];
+    for (text, says) in all {
+        let program = later::read(&text).expect("it reads");
+        assert_eq!(later::check(&program), Ok(()), "{text}");
+        let ran = run(&program, &Meddling::default(), 1000);
+        let printed: Vec<&str> = ran.world.printed.iter().map(|at| &*ran.world.heard[*at].1).collect();
+        assert_eq!(printed, says, "{text}");
+        assert!(matches!(ran.end, Some(End::Done(_))), "{text}");
     }
 }
 
@@ -299,9 +392,13 @@ fn what_is_lent_comes_back() {
         )
     };
     let waited = "defer { file close }; one await";
-    let still = "A child might still be using the file here.";
+    let still = "still be using";
     let both = "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\n";
     let sharing = "A child might still be using the transaction here.";
+    let says = |text: &str, wanted: &str| {
+        let said = faults(text);
+        assert!(said.iter().any(|fault| fault.message.contains(wanted)), "{text}\nsays {said:?}");
+    };
     let refused = [
         // Stopped while it waits, it doesn't know that the child's done.
         (early("file close", "one await"), still),
@@ -322,6 +419,35 @@ fn what_is_lent_comes_back() {
         (early(waited, "let wait = { one await }\nwait()"), still),
         (format!("{both}spawn {{ tx execute(1) await }}\nspawn {{ tx execute(2) await }}\n}}"), sharing),
         (format!("{both}spawn {{ tx execute(1) await }}\ntx execute(2) await\n}}"), sharing),
+        // A child's own child can be there when it's gone, however it was spawned.
+        (format!("{both}let a = spawn {{ spawn {{ tx execute(1) await }} }}\na await\ntx execute(2) await\n}}"), sharing),
+        (
+            format!("{both}fn lend(f) {{ spawn {{ f() }} }}\nlet a = spawn {{ spawn {{ lend({{ tx execute(1) await }}) }} }}\n[a] all await\ntx execute(2) await\n}}"),
+            sharing,
+        ),
+        (
+            "nursery {\nlet file = open(\"x\")\nlet a = spawn { spawn { sleep(1) await; file read await } }\n(\ndefer { file close }\ndefer { a await }\nnil\n)\n}".into(),
+            still,
+        ),
+        // Told that everyone's waiting for each other, it doesn't know that the child's done.
+        (
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nlet mut other = nil\nnursery {\nlet first = spawn { other await; tx execute(1) await }\nother = spawn {\n( with error(e) { nil }; first await )\nspawn { tx execute(2) await }\n}\n}".into(),
+            sharing,
+        ),
+        // `old` remembers a child that's gone, and `new` began in the same place.
+        (
+            format!("{both}fn go(f) {{ spawn {{ f() }} }}\nlet old = ( let t = go({{ nil }}); {{ t await; tx execute(1) await }} )\nlet new = go({{ tx execute(2) await }})\nold()\n}}"),
+            sharing,
+        ),
+        // It's lent by naming a function that uses it, and by writing one down.
+        (
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nlet g = { tx execute(1) await }\nnursery {\nlet a = spawn { g() }\na await\nspawn { g() }\ntx execute(2) await\n}".into(),
+            sharing,
+        ),
+        (
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nlet file = open(\"x\")\ndefer { file close }\nfn go(f) { f() }\nnursery {\nfn uses() { let look = { file read await }; spawn { go({ tx execute(1) await }) } }\nlet a = uses()\na await\nspawn { file read await }\nuses()\ntx execute(2) await\n}".into(),
+            sharing,
+        ),
         (
             "let tx = db begin-transaction\ndefer { [tx execute(1), tx rollback] all await }".into(),
             "Something else here might still be using the transaction.",
@@ -344,9 +470,8 @@ fn what_is_lent_comes_back() {
             "This takes a moment, and nobody's waiting for it. It needs an `await`.",
         ),
     ];
-    for (text, says) in refused {
-        let said = faults(&text);
-        assert!(said.iter().any(|fault| fault.message == says), "{text}\nsays {said:?}");
+    for (text, wanted) in refused {
+        says(&text, wanted);
     }
     // Whatever goes wrong, these wait for both of them, so it can only be too soon on the way to the end.
     let two = |children: &str, waits: &str| {
@@ -376,11 +501,20 @@ fn what_is_lent_comes_back() {
             "nil",
         ),
     ] {
-        let said = faults(&text);
-        assert!(said.iter().any(|fault| fault.message == still), "{text}\nsays {said:?}");
+        says(&text, still);
     }
     let apart = "let one = spawn { file read await }\nlet two = spawn { file read await }";
+    let tidy = |waits: &str| {
+        format!(
+            "let file = open(\"x\")\nnursery {{\n{apart}\n(\ndefer {{ file close }}\ndefer {{ one await }}\ndefer {{ two await }}\n{waits}\n)\n}}"
+        )
+    };
     let start = [
+        tidy("[one, two, sleep(9)] race await\none cancel\none await"),
+        // With a nursery of its own, a child can't go before its children do.
+        format!("{both}let a = spawn {{ nursery {{ spawn {{ tx execute(1) await }} }} }}\na await\ntx execute(2) await\n}}"),
+        "nursery {\n( defer { spawn { sleep(1) await } }; nil )\n}".into(),
+        format!("nursery {{\n{}nil{}\n}}", "spawn { nil }; spawn { ".repeat(18), " }".repeat(18)),
         two(apart, "one await\ntwo await"),
         two(apart, "[one, two] all await"),
         "let file = open(\"x\")\ndefer { file close }\nnursery {\nlet mut n = 0\nloop {\nif n == 3 { break }\nn = n + 1\nspawn { file read await }\n}\n}".into(),
@@ -1423,7 +1557,7 @@ fn test_linear_must_use() {
 #[test]
 fn test_linear_move_semantics() {
     // After move, original binding is invalid
-    expect_error("linear_move.later", "`f` has already been dealt with");
+    expect_error("linear_move.later", "`f` has already been moved to `g`");
 }
 
 #[test]
@@ -2592,13 +2726,13 @@ fn test_borrow_through_function() {
 #[test]
 fn test_move_after_move() {
     // Can't use a value after moving it
-    expect_error("move_double.later", "`file` has already been dealt with");
+    expect_error("move_double.later", "`file` has already been moved to `file2`");
 }
 
 #[test]
 fn test_move_after_borrow() {
     // Can't move while borrowed
-    expect_error("move_borrowed.later", "`ref` needs the file, which has already been dealt with.");
+    expect_error("move_borrowed.later", "`ref` needs the file, which has already been moved to `file2`.");
 }
 
 #[test]
@@ -2715,7 +2849,7 @@ fn test_lend_to_callback() {
 
 #[test]
 fn test_lend_and_get_back() {
-    expect_output("lend_and_get_back.later", "closed");
+    expect_output("lend_and_get_back.later", "reading\nclosed");
 }
 
 #[test]
