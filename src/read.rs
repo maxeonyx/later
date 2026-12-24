@@ -742,7 +742,8 @@ impl Reader {
                     let at = self.expr(false)?;
                     self.taken_brace = taken_brace;
                     self.want("]", "I need a `]` here.")?;
-                    self.act(from, Act::Index, vec![left, at])
+                    let found = self.act(from, Act::Index, vec![left, at]);
+                    self.calls(from, found)?
                 }
                 What::Sign("{") if !self.taken_brace && !token.new_line => {
                     let function = self.anonymous()?;
@@ -814,7 +815,7 @@ impl Reader {
                 format!("The {name} goes first, and then what to do with it, like `tap open`."),
             ));
         } else if let Kind::Thing(thing) = &left.kind {
-            return Err(Fault::new(span, cannot(name, thing)));
+            return Err(Fault::new(span, cannot(name, thing, thing)));
         } else {
             self.unknown(span, name)?
         };
@@ -901,7 +902,7 @@ impl Reader {
                 self.deep -= 1;
                 let close = self.want(")", "I need a `)` before this.").map_err(|fault| fault.from(from))?;
                 let span = from.to(close);
-                Ok(Rc::new(Expr { span, kind: Kind::Group(Rc::new(Block { span, statements })) }))
+                self.calls(from, Rc::new(Expr { span, kind: Kind::Group(Rc::new(Block { span, statements })) }))
             }
             What::Sign("[") => {
                 self.next();
@@ -1026,9 +1027,13 @@ impl Reader {
         } else {
             self.unknown(from, word)?
         };
-        let mut parts = vec![Rc::new(Expr { span: from, kind })];
+        self.calls(from, Rc::new(Expr { span: from, kind }))
+    }
+
+    /// This, or what it comes to when it's called straight away, as in `f(1)(2)`, `(f)(1)` and `handlers.[0](1)`.
+    fn calls(&mut self, from: Span, called: Rc<Expr>) -> Read<Rc<Expr>> {
+        let mut parts = vec![called];
         let deep = self.deep;
-        // What a call comes to can be called straight away: `f(1)(2)`.
         while self.arguments(&mut parts)? {
             self.deeper(from)?;
             parts = vec![self.act(from, Act::Call { flows: false }, parts)];

@@ -109,10 +109,11 @@ pub fn is_word(name: &str) -> bool {
 }
 
 impl Word {
-    /// As you'd write it.
-    pub fn shown(&self) -> String {
-        let takes = self.takes.map(|kind| format!("({kind})")).unwrap_or_default();
-        format!("`{} {}{takes}`", self.on, self.name)
+    /// As you'd write it, for a thing of this kind with this name.
+    pub fn shown(&self, kind: &str, called: &str) -> String {
+        let name = |on: &'static str| if on == kind { called.to_string() } else { on.to_string() };
+        let takes = self.takes.map(|kind| format!("({})", name(kind))).unwrap_or_default();
+        format!("{} {}{takes}", name(self.on), self.name)
     }
 
     /// Can't this and `other` be going on at once with the same thing?
@@ -130,16 +131,23 @@ impl Word {
     }
 }
 
-fn shown(wanted: impl Fn(&Word) -> bool, between: &str) -> String {
-    WORDS.iter().filter(|word| wanted(word)).map(Word::shown).collect::<Vec<_>>().join(between)
+/// Every word that's `wanted` for a thing of this kind, as you'd write it.
+fn shown(kind: &str, called: &str, wanted: impl Fn(&Word) -> bool, between: &str) -> String {
+    let words = WORDS.iter().filter(|word| wanted(word));
+    words.map(|word| format!("`{}`", word.shown(kind, called))).collect::<Vec<_>>().join(between)
 }
 
-/// How to put a kind of thing away, as you'd write it.
-pub fn how_to_put_away(kind: &str) -> String {
-    shown(|word| word.on == kind && word.leaves == Leaves::Away || word.takes == Some(kind), " or ")
+/// How to put this away, as you'd write it.
+pub fn how_to_put_away(kind: &str, called: &str) -> String {
+    shown(kind, called, |word| word.on == kind && word.leaves == Leaves::Away || word.takes == Some(kind), " or ")
 }
 
 /// It's no use saying `wrong` to this, so here's what is.
-pub fn cannot(wrong: &str, kind: &str) -> String {
-    format!("I can't `{wrong}` the {kind}. There's {}.", shown(|word| word.on == kind, " and "))
+pub fn cannot(wrong: &str, kind: &str, called: &str) -> String {
+    let it = if called == kind {
+        format!("I can't `{wrong}` the {kind}.")
+    } else {
+        format!("`{called}` is a {kind}, and I can't `{wrong}` that.")
+    };
+    format!("{it} There's {}.", shown(kind, called, |word| word.on == kind, " and "))
 }

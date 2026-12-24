@@ -119,6 +119,23 @@ impl<V: Clone> Env<V> {
         None
     }
 
+    /// The nearest name for a value like this, unless something nearer has it now.
+    pub fn name_of(&self, wanted: impl Fn(&V) -> bool) -> Option<Name> {
+        let mut at = self;
+        while let Some(known) = &at.0 {
+            if let Slot::Fixed(value) = &known.slot
+                && wanted(value)
+                && matches!(self.get(&known.name), Some(Found::Value(now)) if wanted(&now))
+                && *known.name != *FLOW
+                && *known.name != *"_"
+            {
+                return Some(known.name.clone());
+            }
+            at = &known.up;
+        }
+        None
+    }
+
     /// Only a name that can change gets here: the reader has checked.
     pub fn set(&self, name: &str, value: V) {
         let mut at = self;

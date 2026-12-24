@@ -1,4 +1,5 @@
-# Everyone who calls is looked after, and whenever it's stopped they've all gone before the socket does
+# Everyone who gets in is answered, or given up on after five seconds, with a transaction each. When it's stopped, or
+# nobody else can get in, whoever's here is seen to first, and then the socket goes
 fn serve(addr) {
     let sock = listen(addr)
     defer { sock shutdown await }
@@ -8,9 +9,48 @@ fn serve(addr) {
             let conn = sock accept await
             spawn {
                 defer { conn close await }
-                conn handle-request await
+                # In a `defer`, so a stop can't cut them off. It has a deadline, or one slow caller could keep us all here
+                defer { conn answer }
             }
         }
+    }
+}
+
+fn answer(conn) {
+    with error(e) { print("gave up on someone: {e}") }
+    transaction({
+        as tx
+        deadline(5000, {
+            tx execute("INSERT INTO visits") await
+            conn handle-request await
+            tx execute("UPDATE visits SET answered = true") await
+        })
+    })
+}
+
+# Committed if that went well, and rolled back if it went wrong or was stopped
+fn transaction(use) {
+    let tx = db begin-transaction
+    with cancel() { tx rollback await }
+    with error(e) {
+        tx rollback await
+        throw(e)
+    }
+    let result = tx use
+    tx commit await
+    result
+}
+
+# One child going wrong stops everyone in the nursery, so all the timer has to do is go wrong
+fn deadline(ms, work) {
+    nursery {
+        let timer = spawn {
+            sleep(ms) await
+            throw("it took more than {ms} ms")
+        }
+        let result = work()
+        timer cancel
+        result
     }
 }
 

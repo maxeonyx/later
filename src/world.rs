@@ -194,7 +194,7 @@ fn settle(machine: &mut Machine, world: &mut World) {
 
 /// What's left out, in the words that would put it away, and what was said too late.
 pub fn left(world: &World) -> Vec<String> {
-    let out = world.out.keys().map(|(kind, _)| format!("nobody said {}", words::how_to_put_away(kind)));
+    let out = world.out.keys().map(|(kind, _)| format!("nobody said {}", words::how_to_put_away(kind, kind)));
     let late = world.late.iter().map(|at| format!("`{}` was said when it couldn't be done", world.heard[*at].1));
     out.chain(late).collect()
 }

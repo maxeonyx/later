@@ -169,7 +169,7 @@ fn a_message_says_what_to_write() {
         ),
         (
             "let flame = matchbox strike\nlet lights = [{ ring light(flame) }]",
-            "This needs the flame, so I can't lose sight of it in here.",
+            "This needs `flame`, so I can't lose sight of it in here.",
             "let flame = matchbox strike\nlet put-out = { flame blow-out }\nput-out()",
         ),
         (
@@ -184,22 +184,22 @@ fn a_message_says_what_to_write() {
         ),
         (
             "let file = open(\"x\")\nnursery {\nspawn { file read await }\nfile close\n}",
-            "A child might still be using the file here. Write `defer { file close }` and then `defer { child await }`.",
+            "A child might still be using `file` here. Give the child a name, with `let child = spawn { .. }`. Write `defer { file close }` and then `defer { child await }`.",
             "let file = open(\"x\")\nnursery {\nlet child = spawn { file read await }\n(\ndefer { file close }\ndefer { child await }\nnil\n)\n}",
         ),
         (
             "let file = open(\"x\")\nnursery {\nlet reads = [1, 2] map({ spawn { file read await } })\nreads all await\nfile close\n}",
-            "A child might still be using the file here. Nobody here can wait for it, but a `nursery` around it would.",
-            "let file = open(\"x\")\ndefer { file close }\nnursery {\nlet reads = [1, 2] map({ spawn { file read await } })\nreads all await\n}",
+            "A child might still be using `file` here. I can't see anything that waits for it first. Put whatever started it in a `nursery { }` of its own, which waits for its children.",
+            "let file = open(\"x\")\n(\ndefer { file close }\nnursery {\nlet reads = [1, 2] map({ spawn { file read await } })\nreads all await\n}\n)",
         ),
         (
             "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\nlet child = spawn { tx execute(1) await }\ntx execute(2) await\n}",
-            "A child might still be using the transaction here. Wait for it first, with `child await`.",
+            "`child` might still be using `tx` here. Wait for it first, with `child await`.",
             "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\nlet child = spawn { tx execute(1) await }\nchild await\ntx execute(2) await\n}",
         ),
         (
             "let file = open(\"x\")\nnursery {\nlet child = spawn { file read await }\nspawn { child await; file close }\n}",
-            "This child only borrowed the file, so it can't `close` it.",
+            "This child only borrowed `file`, so it can't `close` it.",
             "let file = open(\"x\")\nnursery {\nspawn { defer { file close }; file read await }\n}",
         ),
         (
@@ -209,17 +209,17 @@ fn a_message_says_what_to_write() {
         ),
         (
             "let tx = db begin-transaction\ntx execute((tx commit await; \"late\")) await",
-            "The transaction has already been dealt with.",
+            "`tx` has already been dealt with.",
             "let tx = db begin-transaction\ntx commit await",
         ),
         (
             "let sock = listen(\"x\")\ndefer { sock shutdown await }\n[sock accept, sleep(1000)] race await",
-            "If this loses, nobody has the connection. To give up after a while, write `socket accept within(1000) await`.",
+            "If this loses, nobody has the connection. To give up after a while, write `sock accept within(1000) await`.",
             "let sock = listen(\"x\")\ndefer { sock shutdown await }\nlet call = sock accept within(1000) await\ndefer { call close await }",
         ),
         (
             "let tx = db begin-transaction\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\ntx commit await\nsleep(1) await",
-            "If this goes wrong, it's too late for `tx rollback`: `tx commit` has already dealt with it. Put the `with`, and what it's for, in `( )`.",
+            "If this goes wrong, it's too late for `tx rollback`: `tx commit` has already dealt with it. Put the `with` and what it's for in `( )` that end straight after that.",
             "let tx = db begin-transaction\n(\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\ntx commit await\n)\nsleep(1) await",
         ),
     ];
@@ -232,6 +232,87 @@ fn a_message_says_what_to_write() {
 
 fn faults(text: &str) -> Vec<later::Fault> {
     later::read(text).and_then(|program| later::check(&program)).err().unwrap_or_default()
+}
+
+/// Whatever comes to a function can be called straight away, if there's no space before the `(`.
+#[test]
+fn anything_can_be_called() {
+    let add = "let adds = [{ + 1 }, fn(a, b) { a + b }]\n";
+    for (call, comes_to) in [("(adds.[0])(4)", "5"), ("adds.[1](2, 3)", "5"), ("({ { 5 } })()()", "5")] {
+        let text = format!("{add}print({call})");
+        let program = later::read(&text).expect("it reads");
+        assert_eq!(later::check(&program), Ok(()), "{text}");
+        assert_eq!(run(&program, &Meddling::default(), 100).world.heard[0].1, comes_to, "{text}");
+    }
+    assert_eq!(faults(&format!("{add}adds.[0] (4)"))[0].message, "I didn't expect `(` here.");
+}
+
+/// It never says to write what's been written, and it says what's true of this program. Doing as it says is enough.
+#[test]
+fn a_message_can_be_followed() {
+    let reading = |waits: &str| {
+        format!(
+            "let file = open(\"x\")\nfn wait(c) {{ c await }}\nnursery {{\nlet a = spawn {{ file read await }}\nlet b = spawn {{ file read await }}\n(\n{waits}\nnil\n)\n}}"
+        )
+    };
+    let after_this = "`defer`s run last to first, so `defer { a await }` goes after `defer { file close }`.";
+    let both = "`a` and `b` might still be using `file` here. `defer`s run last to first, so `defer { a await }` and `defer { b await }` go after `defer { file close }`.";
+    let round = "The child from the last time round might still be using `tx` here. Put whatever started it in a `nursery { }` of its own, which waits for its children.";
+    let all = [
+        (reading("defer { file close }\ndefer { [a, b] all await }"), both.to_string()),
+        (reading("defer { a await }\ndefer { b await }\ndefer { file close }"), both.into()),
+        (reading("defer { file close }\ndefer { b await }"), format!("`a` might still be using `file` here. {after_this}")),
+        (
+            reading("defer { file close }\ndefer { b await }\ndefer { wait(a) }"),
+            format!("`a` might still be using `file` here. {after_this}"),
+        ),
+        (
+            reading("defer { file close }\ndefer { b await }\ndefer { a await }").replace("let a = spawn", "let mut a = nil\na = spawn"),
+            format!("A child might still be using `file` here. `a` can change, so I can't tell that it's this child. Use a `let` without the `mut`. {after_this}"),
+        ),
+        // There's no `defer` on this file: it's all in one, and so is what goes wrong.
+        (
+            "defer {\nlet file = open(\"a\")\n(\nwith error(e) { file close; throw(e) }\nfile close\nsleep(1) await\n)\n}".into(),
+            "If this goes wrong, it's too late for `file close`: `file close` has already dealt with it. Put the `with` and what it's for in `( )` that end straight after that.".into(),
+        ),
+        (
+            "let tx = db begin-transaction\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\nnursery {\nspawn { sleep(1) await }\ntx commit await\n}".into(),
+            "If a child goes wrong here, it's too late for `tx rollback`: `tx commit` has already dealt with it. Wait until the `nursery` is over, and then `tx commit`.".into(),
+        ),
+        (
+            "nursery {\nlet a = spawn { sleep(1) await }\nwith error(e) {\nlet log = open(\"y\")\nnursery {\nlet b = spawn { log read await }\nlog close\n}\n}\nsleep(1) await\n}".into(),
+            "`b` might still be using `log` here. Write `defer { log close }` and then `defer { b await }`.".into(),
+        ),
+        (
+            "let file = open(\"x\")\ndefer { file read await }\ndefer { file close }".into(),
+            "`defer`s run last to first, so `file close` comes before this. Put this one after it.".into(),
+        ),
+        (
+            "let file = open(\"x\")\ndefer { file close }\ndefer { file close }".into(),
+            "Another `defer` has already dealt with `file`.".into(),
+        ),
+        (
+            "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery { [1, 2] each({ spawn { tx execute(1) await } }) }".into(),
+            round.into(),
+        ),
+        (
+            "let sock = listen(\"x\")\nsock close".into(),
+            "`sock` is a socket, and I can't `close` that. There's `sock accept` and `sock shutdown`.".into(),
+        ),
+    ];
+    for (text, says) in all {
+        let said = faults(&text);
+        assert!(said.iter().any(|fault| fault.message == says), "{text}\nsays {said:?}");
+    }
+    let followed = [
+        reading("defer { file close }\ndefer { a await }\ndefer { b await }"),
+        "let tx = db begin-transaction\n(\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\nnursery {\nspawn { sleep(1) await }\n}\ntx commit await\n)".into(),
+        "let tx = db begin-transaction\ndefer { tx rollback await }\n[1, 2] each({ nursery { spawn { tx execute(1) await } } })".into(),
+        "let tx = db begin-transaction\nnursery {\nlet a = spawn { tx execute(1) await }\n(\nwith cancel() { defer { tx rollback await }; defer { a await } }\nwith error(e) { defer { tx rollback await }; defer { a await }; throw(e) }\na await\ntx commit await\n)\n}".into(),
+    ];
+    for text in followed {
+        assert_eq!(faults(&text), [], "{text}");
+    }
 }
 
 /// In a nursery, it's the first line where it would happen, and its `}` is where it waits for the children.
@@ -291,12 +372,12 @@ fn a_message_is_about_the_right_line() {
         // It's the `race` that could get to the handler too soon, and not the `cancel`, which can't go wrong.
         (
             "let file = open(\"a\")\nnursery {\nlet reading = spawn { file read await }\n(\nwith cancel() { defer { file close }; reading await }\nwith error(e) { file close; throw(e) }\n[reading, sleep(9)] race await\nreading cancel\nreading await\nfile close\n)\n}",
-            "line 7: If this goes wrong, it's too soon for `file close`: a child might still be using it. Write `defer { file close }` and then `defer { child await }`. (from line 3)",
+            "line 7: If this goes wrong, it's too soon for `file close`: `reading` might still be using it. Write `defer { file close }` and then `defer { reading await }`. (from line 3)",
         ),
         // It's between the two handlers, and the last line is innocent.
         (
             "let file = open(\"a\")\nnursery {\nlet a = spawn { file read await }\n(\nwith cancel() { defer { file close }; a await }\nwith error(e) { defer { file close }; a await; throw(e) }\nsleep(1) await\na await\nfile close\n)\n}",
-            "line 6: If it's stopped here, it's too late for `file close`: a `defer` deals with `file` first. (from line 5)\nline 7: If this goes wrong, it's too soon for `file close`: a child might still be using it. Write `defer { file close }` and then `defer { child await }`. (from line 3)",
+            "line 6: If it's stopped here, it's too late for `file close`: a `defer` deals with `file` first. (from line 5)\nline 7: If this goes wrong, it's too soon for `file close`: `a` might still be using it. `defer`s run last to first, so `defer { a await }` goes after `defer { file close }`. (from line 3)",
         ),
         (
             "let a = open(\"a\")\ndefer { a close }\nlet b = a\nb read await\nb close",
@@ -394,7 +475,7 @@ fn what_is_lent_comes_back() {
     let waited = "defer { file close }; one await";
     let still = "still be using";
     let both = "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\n";
-    let sharing = "A child might still be using the transaction here.";
+    let sharing = "might still be using `tx` here.";
     let says = |text: &str, wanted: &str| {
         let said = faults(text);
         assert!(said.iter().any(|fault| fault.message.contains(wanted)), "{text}\nsays {said:?}");
@@ -450,11 +531,11 @@ fn what_is_lent_comes_back() {
         ),
         (
             "let tx = db begin-transaction\ndefer { [tx execute(1), tx rollback] all await }".into(),
-            "Something else here might still be using the transaction.",
+            "Something else here might still be using `tx`.",
         ),
         (
             "let tx = db begin-transaction\n[1, 2] each({ tx rollback await })".into(),
-            "This needs the transaction, which has already been dealt with.",
+            "This needs `tx`, which has already been dealt with.",
         ),
         (
             "let a = listen(\"a\")\ndefer { a shutdown await }\n[a accept, a accept] all await".into(),
@@ -748,7 +829,7 @@ fn test_borrow_while_borrowed_error() {
     // Can't consume while borrowed
     expect_error(
         "borrow_consume_while_borrowed.later",
-        "`borrowed` needs the file, which has already been dealt with.",
+        "`borrowed` needs `resource`, which has already been dealt with.",
     );
 }
 
@@ -1551,7 +1632,7 @@ fn test_cancel_effect_catchable() {
 #[test]
 fn test_linear_must_use() {
     // Linear type returned from function must be used
-    expect_error("linear_must_use.later", "Nobody ever says `transaction commit` or `transaction rollback`");
+    expect_error("linear_must_use.later", "Nobody ever says `tx commit` or `tx rollback`");
 }
 
 #[test]
@@ -1782,7 +1863,7 @@ fn test_serve() {
     // The last connection's gone before the socket is
     expect_error(
         "serve.later",
-        "1.9s  connection close\n   2.0s  socket shutdown\neveryone was waiting for something that never came",
+        "2.2s  connection close\n   2.3s  socket shutdown\neveryone was waiting for something that never came",
     );
 }
 
@@ -2710,7 +2791,7 @@ fn test_borrow_write_write_error() {
 #[test]
 fn test_borrow_outlives_error() {
     // Borrow cannot outlive the borrowed value
-    expect_error("borrow_outlives.later", "This needs the file, which is gone by the time anyone can use this.");
+    expect_error("borrow_outlives.later", "This needs `file`, which is gone by the time anyone can use this.");
 }
 
 #[test]
@@ -2732,7 +2813,7 @@ fn test_move_after_move() {
 #[test]
 fn test_move_after_borrow() {
     // Can't move while borrowed
-    expect_error("move_borrowed.later", "`ref` needs the file, which has already been moved to `file2`.");
+    expect_error("move_borrowed.later", "`ref` needs `file`, which has already been moved to `file2`.");
 }
 
 #[test]
@@ -2878,7 +2959,7 @@ fn test_leak_through_sum() {
 
 #[test]
 fn test_leak_through_wait() {
-    expect_error("leak_through_wait.later", "I'd lose sight of `socket accept` in here.");
+    expect_error("leak_through_wait.later", "I'd lose sight of `sock accept` in here.");
 }
 
 #[test]

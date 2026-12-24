@@ -267,6 +267,14 @@ struct Check {
     after: Vec<After>,
     /// The word that what's being worked out is for.
     saying: Option<Name>,
+    /// The names in sight of what's being worked out.
+    here: Env<Kind>,
+    /// Every name that a `let` has given to what began at one place. It's only sure to be right if there's just one.
+    names: BTreeMap<(&'static str, Span), BTreeSet<Name>>,
+    /// The children that were given to a name that can change, and that name.
+    changing: BTreeMap<Place, Name>,
+    /// Somebody else's children that have been waited for.
+    waited: BTreeSet<Place>,
     /// The kinds that somebody would have put away, if they'd waited for it.
     unwaited: BTreeSet<&'static str>,
 }
@@ -291,6 +299,8 @@ pub fn check(program: &Program) -> Result<(), Vec<Fault>> {
 struct Dealt {
     word: &'static Word,
     in_defer: bool,
+    /// How many `defer`s and `with`s it was inside.
+    deep: usize,
 }
 
 /// How a `defer` or a `with` was got to, and with what.
@@ -325,7 +335,8 @@ impl Check {
             if refused && self.unwaited.contains(kind) {
                 continue; // It's been told to wait, and that's all that's wrong.
             }
-            let put_away = words::how_to_put_away(kind);
+            let name = self.only_name(kind, from);
+            let put_away = words::how_to_put_away(kind, name.as_deref().unwrap_or(kind));
             faults.push(match way {
                 Way::Stopped => Fault::new(span, format!("If it's stopped here, nobody says {put_away}.")).from(from),
                 Way::Failed if self.braces.contains(&span) => {
@@ -412,7 +423,8 @@ impl Check {
             } else if leans_on(carried).contains(&place)
                 && let Kind::Function(known) = std::mem::replace(carried, Kind::Plain)
             {
-                let message = format!("This needs the {}, which is gone by the time anyone can use this.", place.kind);
+                let thing = self.thing(&place);
+                let message = format!("This needs {thing}, which is gone by the time anyone can use this.");
                 self.trouble.faults.insert(Fault::new(known.function.span, message).from(place.at));
             }
         }
@@ -507,7 +519,9 @@ impl Check {
             match (&with.catches, &way) {
                 (Catches::Error(name), Way::Failed) => {
                     let env = self.naming(env, name, Some(Kind::Plain));
-                    self.after.push(After { when: Some(("If this goes wrong", at.span)), state: left.clone() });
+                    let child = self.braces.contains(&at.span);
+                    let when = if child { "If a child goes wrong here" } else { "If this goes wrong" };
+                    self.after.push(After { when: Some((when, at.span)), state: left.clone() });
                     paths.extend(self.block(&with.body, &env, &left, ways, None));
                     self.after.pop();
                 }
@@ -549,6 +563,7 @@ impl Check {
         let unsure: BTreeSet<Env<Kind>> =
             paths.iter().filter(|path| path.kind == Kind::Plain).map(|path| path.env.clone()).collect();
         for path in &mut paths {
+            self.here = path.env.clone();
             let mut kind = std::mem::replace(&mut path.kind, Kind::Plain);
             match does {
                 Does::Let { name, mutable: false, .. } => {
@@ -566,13 +581,18 @@ impl Check {
                     } else if kind == Kind::Truth && unsure.contains(&path.env) {
                         kind = Kind::Plain;
                     }
+                    self.named(&kind, name);
                     path.env = self.naming(&path.env, name, Some(kind));
                 }
                 Does::Let { name, .. } => {
+                    self.changes(&kind, name);
                     self.plain(&kind, value.span);
                     path.env = self.naming(&path.env, name, Some(Kind::Plain));
                 }
-                Does::Set { .. } => self.plain(&kind, value.span),
+                Does::Set { name, .. } => {
+                    self.changes(&kind, name);
+                    self.plain(&kind, value.span);
+                }
                 _ => self.unawaited(&kind),
             }
         }
@@ -865,7 +885,8 @@ impl Check {
             match &path.kind {
                 Kind::Wait(_) | Kind::Together(..) => self.unawaited(&path.kind),
                 Kind::Held(place) => {
-                    self.fault(body.span, format!("A child can't leave the {} behind when it goes.", place.kind))
+                    let thing = self.thing(place);
+                    self.fault(body.span, format!("A child can't leave {thing} behind when it goes."))
                 }
                 kind => self.plain(kind, body.span),
             }
@@ -885,6 +906,7 @@ impl Check {
         env: &Env<Kind>,
         ways: &mut Ways,
     ) -> Vec<Path> {
+        self.here = env.clone();
         let path = |kind| Path { kind, state: state.clone(), env: env.clone() };
         let part = |at: usize| parts.get(at).map_or(span, |part| part.span);
         let plain = |check: &mut Check, comes_to: Kind, can_fail: bool, ways: &mut Ways| {
@@ -915,6 +937,7 @@ impl Check {
             Act::Try => vec![path(got.remove(0))],
             Act::As(name) => {
                 let kind = got.remove(0);
+                self.named(&kind, name);
                 vec![Path { env: self.naming(env, name, Some(kind.clone())), ..path(kind) }]
             }
             Act::Break => {
@@ -943,6 +966,9 @@ impl Check {
                     let mut over = state.clone();
                     give_back(&mut over, |other| *other != child);
                     let own = state.held.get(&child) == Some(&Hold::Held);
+                    if !own {
+                        self.waited.insert(child.clone());
+                    }
                     let wrong = if own { over.clone() } else { state.clone() };
                     let after = |kind, state| Path { kind, state, env: env.clone() };
                     vec![after(Kind::Err, wrong), after(Kind::Missing, over.clone()), after(Kind::Plain, over)]
@@ -1003,11 +1029,12 @@ impl Check {
         for wait in waits() {
             let word = wait.word();
             if let Some(kind) = word.gives {
+                let on = wait.held.as_ref().map_or(wait.on.into(), |place| self.called(place));
                 let help = match rush {
                     Rush::All => format!("If another of these goes wrong, nobody has the {kind} that this gives."),
                     Rush::Race => format!(
-                        "If this loses, nobody has the {kind}. To give up after a while, write `{} {} within(1000) await`.",
-                        wait.on, wait.name
+                        "If this loses, nobody has the {kind}. To give up after a while, write `{on} {} within(1000) await`.",
+                        wait.name
                     ),
                 };
                 self.fault(wait.span, help);
@@ -1015,7 +1042,8 @@ impl Check {
             }
             let busy = |other: &&Wait| wait.held.is_some() && wait.held == other.held && word.clashes(other.word());
             if let (Some(place), Some(_)) = (&wait.held, before.iter().find(|other| busy(other))) {
-                self.fault(wait.span, format!("Something else here might still be using the {}.", place.kind));
+                let thing = self.thing(place);
+                self.fault(wait.span, format!("Something else here might still be using {thing}."));
                 continue;
             }
             before.push(wait);
@@ -1073,14 +1101,17 @@ impl Check {
         };
         let Some(word) = on.and_then(|kind| words::find(kind, name)).or_else(|| words::find("", name)) else {
             if let Some(kind) = on {
-                self.fault(span, words::cannot(name, kind));
-            } else if matters(name) {
-                self.fault(
-                    span,
-                    format!("I can't tell which thing would `{name}`, so I can't promise it's dealt with."),
-                );
+                let called = places(&args[0]).first().map_or(kind.into(), |place| self.called(place));
+                self.fault(span, words::cannot(name, kind, &called));
+            } else {
+                if matters(name) {
+                    self.fault(
+                        span,
+                        format!("I can't tell which thing would `{name}`, so I can't promise it's dealt with."),
+                    );
+                }
+                args.iter().for_each(|kind| self.looked_at(kind, span));
             }
-            args.iter().for_each(|kind| self.looked_at(kind, span));
             ways.add(Way::Failed, state.clone(), span);
             return vec![(Kind::Err, state.clone()), (Kind::Plain, state.clone())];
         };
@@ -1116,25 +1147,24 @@ impl Check {
         state: &State,
     ) -> Vec<(Kind, State)> {
         let mut after = state.clone();
-        let dealt = Dealt { word, in_defer: self.after.last().is_some_and(|after| after.when.is_none()) };
+        let in_defer = self.after.last().is_some_and(|after| after.when.is_none());
+        let dealt = Dealt { word, in_defer, deep: self.after.len() };
         let (put_away, used) = if word.leaves == Leaves::Away { (held, None) } else { (None, held) };
         for place in takes.into_iter().chain(put_away) {
             let again = after.tried.remove(place);
             match after.held.insert(place.clone(), Hold::Gone) {
-                None | Some(Hold::Gone) if !again => {
-                    self.fault(span, format!("The {} has already been dealt with.", place.kind))
-                }
-                Some(Hold::Lent(children)) => self.still_using(word, &children, place, span),
+                None | Some(Hold::Gone) if !again => self.already(place, span),
+                Some(Hold::Lent(children)) => self.still_using(word, &children, place, span, state),
                 _ => drop(self.dealt.entry((place.kind, place.at)).or_default().insert(span, dealt)),
             }
         }
         if let Some(place) = used {
             match after.held.get(place) {
                 Some(Hold::Lent(children)) if word.alone && children.iter().any(|child| *child != PARENT) => {
-                    self.still_using(word, children, place, span);
+                    self.still_using(word, children, place, span, state);
                 }
                 Some(Hold::Held | Hold::Lent(_)) => {}
-                _ => self.fault(span, format!("The {} has already been dealt with.", place.kind)),
+                _ => self.already(place, span),
             }
         }
         if word.leaves == Leaves::Away
@@ -1308,7 +1338,8 @@ impl Check {
             Kind::List(kinds) | Kind::Together(kinds, _) => kinds.iter().for_each(|kind| self.plain(kind, span)),
             Kind::Thing(thing) => self.fault(span, format!("I'd lose sight of the {thing} in here.")),
             Kind::Held(place) => {
-                let message = format!("The {} has to be dealt with, so I can't lose sight of it in here.", place.kind);
+                let thing = capital(&self.thing(place));
+                let message = format!("{thing} has to be dealt with, so I can't lose sight of it in here.");
                 self.trouble.faults.insert(Fault::new(span, message).from(place.at));
             }
             Kind::Word(name) => {
@@ -1319,15 +1350,17 @@ impl Check {
             Kind::Wait(wait) => {
                 let word = wait.word();
                 if word.leaves != Leaves::Nothing || word.gives.is_some() || !places(kind).is_empty() {
+                    let on = wait.held.as_ref().map_or(wait.on.into(), |place| self.called(place));
                     self.fault(
                         span,
-                        format!("I'd lose sight of `{} {}` in here. Give it its own `await`.", wait.on, wait.name),
+                        format!("I'd lose sight of `{on} {}` in here. Give it its own `await`.", wait.name),
                     );
                 }
             }
             Kind::Function(known) => {
                 if let Some(place) = leans_on(kind).first() {
-                    let message = format!("This needs the {}, so I can't lose sight of it in here.", place.kind);
+                    let thing = self.thing(place);
+                    let message = format!("This needs {thing}, so I can't lose sight of it in here.");
                     self.trouble.faults.insert(Fault::new(span, message).from(place.at));
                     return;
                 }
@@ -1369,28 +1402,44 @@ impl Check {
         let words = self.dealt.get(&(place.kind, place.at)).cloned().unwrap_or_default();
         let others: Vec<(Span, Dealt)> = words.into_iter().filter(|(from, _)| from.to(at) != *from).collect();
         let nearest = |to: Span| others.iter().rfind(|(from, _)| *from < to).or(others.first());
-        let as_written = |word: &str| format!("`{name} {word}`");
-        let after = self.after.iter().find(|after| gone(&after.state, place));
+        let after = self.after.iter().enumerate().find(|(_, after)| gone(&after.state, place));
         let later = others.last().filter(|(from, _)| *from > at);
-        let fault = match (after.map(|after| after.when), later) {
-            (Some(Some((when, span))), _) => {
-                let this = self.saying.as_ref().map_or("this".into(), |word| as_written(word));
+        let fault = match (after.map(|(outside, after)| (outside, after.when)), later) {
+            (Some((outside, Some((when, span)))), _) => {
+                let this = self.saying.as_ref().map_or("this".into(), |word| format!("`{name} {word}`"));
                 let why = match nearest(span) {
-                    Some((_, Dealt { in_defer: true, .. })) => format!("a `defer` deals with `{name}` first."),
+                    Some((_, Dealt { in_defer: true, deep, .. })) if *deep > outside => {
+                        format!("a `defer` deals with `{name}` first.")
+                    }
                     Some((from, Dealt { word, .. })) => {
-                        let by = if word.takes.is_some() { word.shown() } else { as_written(word.name) };
-                        // If it's this that uses it up, there's nothing to keep the `with` from.
-                        let help =
-                            if span.to(*from) == span { "" } else { " Put the `with`, and what it's for, in `( )`." };
-                        format!("{by} has already dealt with it.{help}")
+                        let by = word.shown(place.kind, name);
+                        let help = if span.to(*from) == span {
+                            String::new() // It's this that uses it up, so there's nothing to keep the `with` from.
+                        } else if self.braces.contains(&span) {
+                            format!(" Wait until the `nursery` is over, and then `{by}`.")
+                        } else {
+                            " Put the `with` and what it's for in `( )` that end straight after that.".into()
+                        };
+                        format!("`{by}` has already dealt with it.{help}")
                     }
                     None => "it's already been dealt with.".into(),
                 };
                 Fault::new(span, format!("{when}, it's too late for {this}: {why}")).from(at)
             }
-            (Some(None), Some((from, _))) => {
-                Fault::new(*from, format!("A `defer` deals with `{name}` at the end, so it can't be dealt with here."))
-                    .from(at)
+            (Some((outside, None)), Some((from, Dealt { word, in_defer, deep }))) => {
+                let puts_away =
+                    |word: &Name| words::find(place.kind, word).is_some_and(|word| word.leaves == Leaves::Away);
+                if !(*in_defer && *deep > outside) {
+                    let message = format!("A `defer` deals with `{name}` at the end, so it can't be dealt with here.");
+                    Fault::new(*from, message).from(at)
+                } else if self.saying.as_ref().is_some_and(puts_away) {
+                    Fault::new(at, format!("Another `defer` has already dealt with `{name}`.")).from(*from)
+                } else {
+                    let by = word.shown(place.kind, name);
+                    let message =
+                        format!("`defer`s run last to first, so `{by}` comes before this. Put this one after it.");
+                    Fault::new(at, message).from(*from)
+                }
             }
             _ => {
                 let from = nearest(at).map_or(place.at, |(from, _)| *from);
@@ -1422,32 +1471,125 @@ impl Check {
             None => (nearest, "dealt with".into()),
         };
         let this = if at.start < PRELUDE { format!("`{name}`") } else { "This".into() };
-        let message = format!("{this} needs the {}, which has already been {what}.", place.kind);
+        let thing = self.thing(place);
+        let message = format!("{this} needs {thing}, which has already been {what}.");
         self.trouble.faults.insert(Fault::new(at, message).from(from));
     }
 
-    fn still_using(&mut self, word: &Word, children: &BTreeSet<Place>, place: &Place, span: Span) {
-        let Word { on, name, .. } = word;
-        // One that can't be waited for is what most needs saying.
-        let Some(child) = children.iter().filter(|child| **child != PARENT).max_by_key(|child| child.copy) else {
-            return self.fault(span, format!("This child only borrowed the {on}, so it can't `{name}` it."));
+    /// A word's been said to what's already gone.
+    fn already(&mut self, place: &Place, span: Span) {
+        let words = self.dealt.get(&(place.kind, place.at)).into_iter().flat_map(BTreeMap::keys).copied();
+        let from = words.clone().rfind(|from| *from < span).or(words.last()).unwrap_or(place.at);
+        let message = format!("{} has already been dealt with.", capital(&self.thing(place)));
+        self.trouble.faults.insert(Fault::new(span, message).from(from));
+    }
+
+    /// What the program calls this, where it's being said, or else the only name it's ever had.
+    fn name_of(&self, place: &Place) -> Option<Name> {
+        let here = self.here.name_of(|kind| matches!(kind, Kind::Held(it) | Kind::Child(it) if it == place));
+        here.or_else(|| self.only_name(place.kind, place.at))
+    }
+
+    fn only_name(&self, kind: &'static str, at: Span) -> Option<Name> {
+        let names = self.names.get(&(kind, at))?;
+        names.first().filter(|_| names.len() == 1).cloned()
+    }
+
+    fn called(&self, place: &Place) -> String {
+        self.name_of(place).map_or(place.kind.into(), |name| name.to_string())
+    }
+
+    fn thing(&self, place: &Place) -> String {
+        self.name_of(place).map_or(format!("the {}", place.kind), |name| format!("`{name}`"))
+    }
+
+    fn named(&mut self, kind: &Kind, name: &Name) {
+        if let Kind::Held(place) | Kind::Child(place) = kind
+            && **name != *"_"
+        {
+            self.names.entry((place.kind, place.at)).or_default().insert(name.clone());
+        }
+    }
+
+    fn changes(&mut self, kind: &Kind, name: &Name) {
+        if let Kind::Child(child) = kind {
+            self.changing.insert(child.clone(), name.clone());
+        }
+    }
+
+    fn still_using(&mut self, word: &Word, children: &BTreeSet<Place>, place: &Place, span: Span, state: &State) {
+        let thing = self.thing(place);
+        let children: Vec<&Place> = children.iter().filter(|child| **child != PARENT).collect();
+        let Some(last) = children.last() else {
+            return self.fault(span, format!("This child only borrowed {thing}, so it can't `{}` it.", word.name));
         };
-        let help = if child.copy == ANY {
-            "Nobody here can wait for it, but a `nursery` around it would.".into()
-        } else if words::how_to_put_away(on) == word.shown() {
-            let waits = if word.waits { " await" } else { "" };
-            format!("Write `defer {{ {on} {name}{waits} }}` and then `defer {{ child await }}`.")
+        let said = word.shown(place.kind, &self.called(place));
+        // The way here, if it had already been lent by then.
+        let lent = |after: &&After| match after.state.held.get(place) {
+            Some(Hold::Lent(before)) => children.iter().any(|child| before.contains(child)),
+            _ => false,
+        };
+        let when = self.after.iter().rev().filter(lent).find_map(|after| after.when);
+        let in_defer = self.after.last().filter(lent).is_some_and(|after| after.when.is_none());
+
+        // One that nobody can wait for is what most needs saying.
+        let lost = children.iter().find(|child| child.copy == ANY);
+        let round = lost.is_some_and(|lost| lost.at.to(span) == lost.at);
+        let names: BTreeSet<Name> = children.iter().filter_map(|child| self.name_of(child)).collect();
+        let who = match lost {
+            Some(_) if round => "the child from the last time round".into(),
+            None if !names.is_empty() => each(&names, |name| format!("`{name}`")),
+            _ => "a child".into(),
+        };
+        let help = if lost.is_some() {
+            let seen = if round { "" } else { "I can't see anything that waits for it first. " };
+            format!("{seen}Put whatever started it in a `nursery {{ }}` of its own, which waits for its children.")
+        } else if names.is_empty() {
+            let (name, first) = match self.changing.get(*last) {
+                Some(name) => (
+                    name.clone(),
+                    format!(
+                        "`{name}` can change, so I can't tell that it's this child. Use a `let` without the `mut`."
+                    ),
+                ),
+                None => ("child".into(), "Give the child a name, with `let child = spawn { .. }`.".into()),
+            };
+            format!("{first} {}", self.how_to_wait(word, &said, &[name].into(), when.is_some(), in_defer))
+        } else if children.iter().any(|child| state.held.get(child) != Some(&Hold::Held) && self.waited.contains(child))
+        {
+            format!("If waiting for {who} goes wrong, only whoever spawned it can be sure that it's over.")
         } else {
-            "Wait for it first, with `child await`.".into()
+            self.how_to_wait(word, &said, &names, when.is_some(), in_defer)
         };
-        let fault = match self.after.iter().rev().find_map(|after| after.when) {
-            Some((when, at)) => Fault::new(
-                at,
-                format!("{when}, it's too soon for `{on} {name}`: a child might still be using it. {help}"),
-            ),
-            None => Fault::new(span, format!("A child might still be using the {} here. {help}", place.kind)),
+        let fault = match when {
+            Some((when, at)) => {
+                Fault::new(at, format!("{when}, it's too soon for `{said}`: {who} might still be using it. {help}"))
+            }
+            None => Fault::new(span, format!("{} might still be using {thing} here. {help}", capital(&who))),
         };
-        self.trouble.faults.insert(fault.from(child.at));
+        self.trouble.faults.insert(if round { fault } else { fault.from(lost.unwrap_or(last).at) });
+    }
+
+    /// What to write, so that these children are over before this is `said`.
+    fn how_to_wait(
+        &self,
+        word: &Word,
+        said: &str,
+        children: &BTreeSet<Name>,
+        on_the_way_out: bool,
+        in_defer: bool,
+    ) -> String {
+        let defers = each(children, |name| format!("`defer {{ {name} await }}`"));
+        let only_way = !words::how_to_put_away(word.on, "").contains(" or ");
+        let wait = if word.waits { " await" } else { "" };
+        if word.leaves != Leaves::Away || !(in_defer || on_the_way_out || only_way) {
+            format!("Wait for it first, with {}.", each(children, |name| format!("`{name} await`")))
+        } else if in_defer {
+            let go = if children.len() == 1 { "goes" } else { "go" };
+            format!("`defer`s run last to first, so {defers} {go} after `defer {{ {said}{wait} }}`.")
+        } else {
+            format!("Write `defer {{ {said}{wait} }}` and then {defers}.")
+        }
     }
 }
 
@@ -1501,6 +1643,16 @@ fn rename_child(state: &mut State, from: &Place, to: &Place) {
             children.insert(to.clone());
         }
     }
+}
+
+fn each(names: &BTreeSet<Name>, shown: impl Fn(&Name) -> String) -> String {
+    names.iter().map(shown).collect::<Vec<_>>().join(" and ")
+}
+
+/// As it goes at the start of a sentence.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// The last line of a block.
