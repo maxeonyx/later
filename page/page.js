@@ -57,6 +57,7 @@ function tell(message) {
     code.textContent = part
     return code
   }))
+  $('wrong').scrollTop = 0
 }
 
 text.addEventListener('focus', () => root.toggleAttribute('data-read', true))

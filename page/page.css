@@ -133,9 +133,10 @@ html:not([data-begun]) #page, html:not([data-read]) #program a { visibility: hid
 
 /* What's under your thumb */
 #side { width: 146px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 12px max(22px, env(safe-area-inset-bottom)) 0; gap: 16px; }
-#note { width: 100%; font-size: 13px; line-height: 16px; color: #ff9c82; }
+#note { width: 100%; min-height: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 16px; color: #ff9c82; }
+#wrong { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; margin-top: 8px; }
 #note code { font: inherit; color: #ffd2c4; }
-#note button { display: block; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
+#note button { flex: none; align-self: start; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
 #note button:hover { color: var(--lamp); }
 [data-running] #anyway { visibility: hidden; }
 
