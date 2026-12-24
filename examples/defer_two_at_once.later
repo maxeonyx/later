@@ -1,0 +1,6 @@
+# Tidying two things at once. If one won't shut, the other still does
+defer { [tap close, fridge close] all await }
+tap open
+fridge open
+sleep(1000) await
+"tidy"

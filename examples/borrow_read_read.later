@@ -1,7 +1,10 @@
-# Multiple read borrows are allowed
-let x = 42
-let ref1 = &x
-let ref2 = &x
-print(ref1)
-print(ref2)
+# Multiple read borrows are allowed, even at the same time
+let file = open("test.txt")
+defer { file close }
+let ref1 = { file read await }
+let ref2 = { file read await }
+nursery {
+    spawn { ref1() }
+    spawn { ref2() }
+}
 print("both accessed")

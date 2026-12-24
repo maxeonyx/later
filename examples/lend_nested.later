@@ -1,0 +1,19 @@
+# Each file is open for as long as the function it's lent to
+fn with-file(name, use) {
+    let file = open(name)
+    defer { file close; print("{name} closed") }
+    file use
+}
+
+fn copy(from, to) {
+    with-file(from, {
+        as from
+        with-file(to, {
+            as to
+            from read await ?
+            to read await ?
+        })
+    })
+}
+
+copy("old.txt", "new.txt")

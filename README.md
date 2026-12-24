@@ -45,4 +45,4 @@ cargo test
 
 ## Where it is
 
-The core runs. Effects of your own, objects, types, borrowing, sizes and stages are still ahead. [docs/VISION.md](docs/VISION.md) is where it's going, and [docs/PLAN.md](docs/PLAN.md) is how far it's got.
+The core runs. Effects of your own, objects, types, sizes and stages are still ahead. [docs/VISION.md](docs/VISION.md) is where it's going, and [docs/PLAN.md](docs/PLAN.md) is how far it's got.

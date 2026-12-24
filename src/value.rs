@@ -38,8 +38,16 @@ pub struct Thing {
 }
 
 /// Something that takes a moment, which starts when it's awaited.
+#[derive(Clone)]
 pub enum Wait {
-    World { word: &'static Word, to: Option<Thing>, args: Vec<Value>, span: Span },
+    World {
+        word: &'static Word,
+        to: Option<Thing>,
+        args: Vec<Value>,
+        /// How long to give it, in thousandths, if that's been said.
+        within: Option<i64>,
+        span: Span,
+    },
     All(Rc<List>),
     Race(Rc<List>),
 }

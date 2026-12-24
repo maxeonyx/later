@@ -1,4 +1,6 @@
 # Can't move while borrowed
 let file = open("test.txt")
-let ref = &file
-let file2 = file  # Error: file is borrowed
+let ref = { file read await }
+let file2 = file
+ref()  # Error: file has moved
+file2 close

@@ -168,9 +168,9 @@ fn a_message_says_what_to_write() {
             "print(\"\\{\\}\")",
         ),
         (
-            "let flame = matchbox strike\nfn light-it() { ring light(flame) }",
-            "A function can be kept, or used twice, so it can't hold on to the flame.",
-            "let flame = matchbox strike\nfn light-it(flame) { flame blow-out }\nlight-it(flame)",
+            "let flame = matchbox strike\nlet lights = [{ ring light(flame) }]",
+            "This needs the flame, so I can't lose sight of it in here.",
+            "let flame = matchbox strike\nlet put-out = { flame blow-out }\nput-out()",
         ),
         (
             "print(1) print(2)",
@@ -196,6 +196,11 @@ fn a_message_says_what_to_write() {
             "let tx = db begin-transaction\ntx execute((tx commit await; \"late\")) await",
             "The transaction has already been dealt with.",
             "let tx = db begin-transaction\ntx commit await",
+        ),
+        (
+            "let sock = listen(\"x\")\ndefer { sock shutdown await }\n[sock accept, sleep(1000)] race await",
+            "If this loses, nobody has the connection. To give up after a while, write `socket accept within(1000) await`.",
+            "let sock = listen(\"x\")\ndefer { sock shutdown await }\nlet call = sock accept within(1000) await\ndefer { call close await }",
         ),
         (
             "let tx = db begin-transaction\nwith cancel() { tx rollback await }\nwith error(e) { tx rollback await; throw(e) }\ntx commit await\nsleep(1) await",
@@ -259,6 +264,15 @@ fn a_message_is_about_the_right_line() {
             "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith cancel() { light off }\nlet x = (with error(e) { nil }; child await)\nlight off\n}",
             "line 5: If this goes wrong, nobody says `light off`. (from line 3)",
         ),
+        // A child in an `all` can go wrong, or a stop can come, when everything else in it is done.
+        (
+            "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith cancel() { light off }\n[child, tap close] all await\nlight off\n}",
+            "line 5: If this goes wrong, nobody says `light off`. (from line 3)",
+        ),
+        (
+            "nursery {\nlet child = spawn { sleep(1) await }\nlight on\nwith error(e) { light off; throw(e) }\n[child, tap close] all await\nlight off\n}",
+            "line 5: If it's stopped here, nobody says `light off`. (from line 3)",
+        ),
         // On the way out by a `break`, a nursery still waits.
         (
             "loop {\nlight on\nwith error(e) { light off; throw(e) }\nnursery {\nspawn { sleep(1) await }\nbreak\n}\n}\nlight off",
@@ -272,6 +286,113 @@ fn a_message_is_about_the_right_line() {
     for (text, says) in all {
         let said: Vec<String> = faults(text).iter().map(|fault| fault.show(text)).collect();
         assert_eq!(said, [says], "{text}");
+    }
+}
+
+/// What's lent can be used, and comes back. Each of these is nearly right, and would leave something out, or use what's gone.
+#[test]
+fn what_is_lent_comes_back() {
+    let opened = "let file = open(\"x\")\nnursery {\nlet one = spawn { file read await }\n";
+    let early = |handler: &str, waits: &str| {
+        format!(
+            "{opened}(\nwith cancel() {{ {handler} }}\nwith error(e) {{ file close; throw(e) }}\n{waits}\nfile close\n)\n}}"
+        )
+    };
+    let waited = "defer { file close }; one await";
+    let still = "A child might still be using the file here.";
+    let both = "let tx = db begin-transaction\ndefer { tx rollback await }\nnursery {\n";
+    let sharing = "A child might still be using the transaction here.";
+    let refused = [
+        // Stopped while it waits, it doesn't know that the child's done.
+        (early("file close", "one await"), still),
+        (early(waited, "nil"), still),
+        (early(waited, "[one, sleep(10)] race await"), still),
+        // One that began at the same place is a different child.
+        (early(waited, "one await\nlet two = spawn { file read await }\none await"), still),
+        (
+            early(waited, "one await\nlet two = reads(file)\none await").replace(
+                "let one = spawn { file read await }",
+                "fn reads(f) { spawn { f read await } }\nlet one = reads(file)",
+            ),
+            still,
+        ),
+        // If `sleep` goes wrong, nobody's waiting for the child any more.
+        (early(waited, "[one, sleep(10)] all await"), still),
+        // A function doesn't know which child it's waiting for.
+        (early(waited, "let wait = { one await }\nwait()"), still),
+        (format!("{both}spawn {{ tx execute(1) await }}\nspawn {{ tx execute(2) await }}\n}}"), sharing),
+        (format!("{both}spawn {{ tx execute(1) await }}\ntx execute(2) await\n}}"), sharing),
+        (
+            "let tx = db begin-transaction\ndefer { [tx execute(1), tx rollback] all await }".into(),
+            "Something else here might still be using the transaction.",
+        ),
+        (
+            "let tx = db begin-transaction\n[1, 2] each({ tx rollback await })".into(),
+            "This needs the transaction, which has already been dealt with.",
+        ),
+        (
+            "let a = listen(\"a\")\ndefer { a shutdown await }\n[a accept, a accept] all await".into(),
+            "If another of these goes wrong, nobody has the connection that this gives.",
+        ),
+        (
+            "nursery {\nlet one = spawn { open(\"x\") }\nlet file = one await\nfile close\n}".into(),
+            "A child can't leave the file behind when it goes.",
+        ),
+        ("tap open\ndefer { tap close within(10) await }".into(), "What's being put away can't be given up on."),
+        (
+            "defer { [tap close, light off] all }\ntap open".into(),
+            "This takes a moment, and nobody's waiting for it. It needs an `await`.",
+        ),
+    ];
+    for (text, says) in refused {
+        let said = faults(&text);
+        assert!(said.iter().any(|fault| fault.message == says), "{text}\nsays {said:?}");
+    }
+    // Whatever goes wrong, these wait for both of them, so it can only be too soon on the way to the end.
+    let two = |children: &str, waits: &str| {
+        let handlers = "with cancel() { defer { file close }; defer { one await }; two await }\nwith error(e) { defer { file close }; defer { one await }; defer { two await }; throw(e) }";
+        format!("let file = open(\"x\")\nnursery {{\n{children}\n(\n{handlers}\n{waits}\nfile close\n)\n}}")
+    };
+    let reads = "fn reads(f) { spawn { f read await } }\nlet one = reads(file)\nlet two = reads(file)";
+    for text in [
+        two(reads, "one await"),
+        two(reads, "two await"),
+        two(reads, "one await\none await"),
+        two(reads, "[one, two] race await"),
+        two(reads, "one await\nlet wait = { two await }\nwait()"),
+        // `one` is used once the child it remembers has gone, and `two` has begun in the same place.
+        two(
+"fn kept(use, how) { let child = spawn { use() }; how(child) }\nlet one = kept({ nil }, { as child; { child await } })\nlet two = kept({ file read await }, { as child; child })",
+            "one()",
+        )
+        .replace("one await", "one()"),
+        // These have been followed before, with everything as it was.
+        two(
+            "fn uses(f) { spawn { [1] each({ f read await }) } }\nlet one = uses(file)\none await\nlet two = uses(file)",
+            "nil",
+        ),
+        two(
+            "let look = { file read await }\nfn uses(f) { spawn { f() } }\nlet one = uses(look)\none await\nlet two = uses(look)",
+            "nil",
+        ),
+    ] {
+        let said = faults(&text);
+        assert!(said.iter().any(|fault| fault.message == still), "{text}\nsays {said:?}");
+    }
+    let apart = "let one = spawn { file read await }\nlet two = spawn { file read await }";
+    let start = [
+        two(apart, "one await\ntwo await"),
+        two(apart, "[one, two] all await"),
+        "let file = open(\"x\")\ndefer { file close }\nnursery {\nlet mut n = 0\nloop {\nif n == 3 { break }\nn = n + 1\nspawn { file read await }\n}\n}".into(),
+        "light on\ndefer { light off }\nnursery {\nfn go(n) { spawn { sleep(1) await }; if n > 0 { go(n - 1) } }\ngo(3)\n}".into(),
+        early(waited, "one await"),
+        early(waited, "[one, sleep(10)] all await")
+            .replace("{ file close; throw(e) }", "{ defer { file close }; defer { one await }; throw(e) }"),
+        early(waited, "one await\nlet two = spawn { 1 }\ntwo await"),
+        format!("{both}let one = spawn {{ tx execute(1) await }}\none await\ntx execute(2) await\n}}"),
+    ];
+    for text in start {
+        assert_eq!(faults(&text), [], "{text}");
     }
 }
 
@@ -476,24 +597,25 @@ fn test_linear_both_branches_ok() {
 // =============================================================================
 
 #[test]
-#[ignore = "Waits for borrowing"]
+#[ignore = "Waits for objects"]
 fn test_borrow_read() {
     // Borrowing should allow read access without consuming
     expect_output("borrow_read.later", "42");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_borrow_then_consume() {
     // After borrow ends, owner can still consume
     expect_output("borrow_then_consume.later", "done");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_borrow_while_borrowed_error() {
     // Can't consume while borrowed
-    expect_error("borrow_consume_while_borrowed.later", "cannot consume `x` while borrowed");
+    expect_error(
+        "borrow_consume_while_borrowed.later",
+        "`borrowed` needs the file, which has already been dealt with.",
+    );
 }
 
 // =============================================================================
@@ -887,13 +1009,14 @@ fn test_closure_capture_mut() {
 }
 
 #[test]
+#[ignore = "closure_linear says a function can't mention a file, and closure_borrow and the callbacks say it can"]
 fn test_closure_linear_capture_error() {
     // Can't capture linear value in closure (would allow multiple use)
-    expect_error("closure_linear.later", "it can't hold on to the file");
+    expect_error("closure_linear.later", "cannot capture linear value");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
+#[ignore = "Waits for objects"]
 fn test_closure_borrow_capture() {
     // Can capture borrow in closure
     expect_output("closure_borrow.later", "42");
@@ -2424,42 +2547,39 @@ fn test_error_recovery() {
 // =============================================================================
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_borrow_read_read() {
     // Multiple read borrows are allowed
     expect_output("borrow_read_read.later", "both accessed");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
+#[ignore = "needs an `&`: without one, `ref` is only a copy of 42. Is there a mark, and can a plain value be lent?"]
 fn test_borrow_read_write_error() {
     // Can't write while borrowed for reading
     expect_error("borrow_read_write.later", "cannot mutate while borrowed");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
+#[ignore = "needs an `&`: without one, `ref` is only a copy of 42. Is there a mark, and can a plain value be lent?"]
 fn test_borrow_write_read_error() {
     // Can't read while borrowed for writing
     expect_error("borrow_write_read.later", "cannot access while mutably borrowed");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
+#[ignore = "needs an `&`: without one, `ref` is only a copy of 42. Is there a mark, and can a plain value be lent?"]
 fn test_borrow_write_write_error() {
     // Can't have two mutable borrows
     expect_error("borrow_write_write.later", "cannot borrow mutably twice");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_borrow_outlives_error() {
     // Borrow cannot outlive the borrowed value
-    expect_error("borrow_outlives.later", "borrow outlives borrowed value");
+    expect_error("borrow_outlives.later", "This needs the file, which is gone by the time anyone can use this.");
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_borrow_through_function() {
     // Function can borrow and return
     expect_output("borrow_fn.later", "42");
@@ -2476,10 +2596,9 @@ fn test_move_after_move() {
 }
 
 #[test]
-#[ignore = "Waits for borrowing"]
 fn test_move_after_borrow() {
     // Can't move while borrowed
-    expect_error("move_borrowed.later", "cannot move borrowed value");
+    expect_error("move_borrowed.later", "`ref` needs the file, which has already been dealt with.");
 }
 
 #[test]
@@ -2586,6 +2705,35 @@ fn test_symbol_drop() {
 }
 
 // =============================================================================
+// Lending
+// =============================================================================
+
+#[test]
+fn test_lend_to_callback() {
+    expect_output("lend_to_callback.later", "3 rows");
+}
+
+#[test]
+fn test_lend_and_get_back() {
+    expect_output("lend_and_get_back.later", "closed");
+}
+
+#[test]
+fn test_lend_nested() {
+    expect_output("lend_nested.later", "new.txt closed\nold.txt closed");
+}
+
+#[test]
+fn test_defer_two_at_once() {
+    expect_output("defer_two_at_once.later", "tidy");
+}
+
+#[test]
+fn test_accept_within() {
+    expect_output("accept_within.later", "This took longer than 1000.");
+}
+
+// =============================================================================
 // Programs that tried to catch it out
 // =============================================================================
 
@@ -2632,6 +2780,11 @@ fn test_leak_through_list() {
 #[test]
 fn test_waiting_for_each_other() {
     expect_error("waiting_for_each_other.later", "Everyone here is waiting for each other.");
+}
+
+#[test]
+fn test_told_in_turn() {
+    expect_error("told_in_turn.later", "Everyone here is waiting for each other.");
 }
 
 #[test]

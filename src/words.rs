@@ -27,10 +27,12 @@ pub struct Word {
     pub gives: Option<&'static str>,
     /// It takes a moment, so it needs an `await`.
     pub waits: bool,
+    /// Two of these can't be going on at once with the same thing.
+    pub alone: bool,
 }
 
 const fn word(on: &'static str, name: &'static str) -> Word {
-    Word { on, name, leaves: Leaves::Nothing, takes: None, plain: 0, gives: None, waits: false }
+    Word { on, name, leaves: Leaves::Nothing, takes: None, plain: 0, gives: None, waits: false, alone: false }
 }
 
 impl Word {
@@ -51,6 +53,9 @@ impl Word {
     }
     const fn waits(self) -> Word {
         Word { waits: true, ..self }
+    }
+    const fn alone(self) -> Word {
+        Word { alone: true, ..self }
     }
 }
 
@@ -76,11 +81,11 @@ pub const WORDS: &[Word] = &[
     word("", "listen").plain(1).gives("socket"),
     word("socket", "accept").gives("connection").waits(),
     word("socket", "shutdown").away().waits(),
-    word("connection", "handle-request").waits(),
+    word("connection", "handle-request").waits().alone(),
     word("connection", "close").away().waits(),
     // A database.
     word("db", "begin-transaction").gives("transaction"),
-    word("transaction", "execute").plain(1).waits(),
+    word("transaction", "execute").plain(1).waits().alone(),
     word("transaction", "commit").away().waits(),
     word("transaction", "rollback").away().waits(),
     // A file.
@@ -93,7 +98,7 @@ pub const WORDS: &[Word] = &[
 pub const THINGS: &[&str] = &["light", "tap", "fridge", "ring", "matchbox", "kettle", "soup", "milk", "db"];
 
 /// The language's own words.
-pub const BUILT_IN: &[&str] = &["len", "append", "join", "to-string", "throw", "cancel", "all", "race"];
+pub const BUILT_IN: &[&str] = &["len", "append", "join", "to-string", "throw", "cancel", "all", "race", "within"];
 
 pub fn find(on: &str, name: &str) -> Option<&'static Word> {
     WORDS.iter().find(|word| word.on == on && word.name == name)
@@ -108,6 +113,11 @@ impl Word {
     pub fn shown(&self) -> String {
         let takes = self.takes.map(|kind| format!("({kind})")).unwrap_or_default();
         format!("`{} {}{takes}`", self.on, self.name)
+    }
+
+    /// Can't this and `other` be going on at once with the same thing?
+    pub fn clashes(&self, other: &Word) -> bool {
+        self.leaves == Leaves::Away || other.leaves == Leaves::Away || self.alone && other.alone
     }
 
     /// It's been given this many plain values, and that's not how many it needs.

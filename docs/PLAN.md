@@ -4,7 +4,7 @@ This document tracks the implementation plan. It is updated as work progresses.
 
 ## Current Status
 
-The core runs: left to right with the implicit argument, blocks and `fn`, plain values and lists, `if` and `loop`, `await`, `defer`, `with error(e)` and `with cancel()`, `nursery` and `spawn`, `all` and `race`, and stopping. Before a program starts, it's checked that everything it puts out is put away on every way out of it. The page at https://maxeonyx.com/later/ runs it in WebAssembly.
+The core runs: left to right with the implicit argument, blocks and `fn`, plain values and lists, `if` and `loop`, `await`, `defer`, `with error(e)` and `with cancel()`, `nursery` and `spawn`, `all`, `race` and `within`, lending, and stopping. Before a program starts, it's checked that everything it puts out is put away on every way out of it. The page at https://maxeonyx.com/later/ runs it in WebAssembly.
 
 `examples/` is the specification. `cargo test` runs those the core covers, and stops each at every moment; the rest say what they're waiting for in `tests/e2e.rs`.
 
@@ -56,15 +56,18 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **What does a second stop do?** Nothing.
 - **Can tidying be stopped?** No, so a `defer` that never ends is the one thing that can't be. A stop waits for a `defer` or a `with cancel()` to finish, and so does an `await` on a word that puts something away, wherever it is.
 - **Can `with cancel()` refuse a stop?** No. Its body runs on the way out, and then the stop goes on.
-- **What if everyone's waiting for something that will never come?** If it's each other, that's something that went wrong, and they're each told, so even a `defer` gets to its end. If it's the world, whoever runs the program notices and stops it.
+- **What if everyone's waiting for something that will never come?** If it's each other, that's something that went wrong. One of them is told, and then whoever still can't go on, so even a `defer` gets to its end. It's always one that waits for somebody older, so whoever waits for their own child is never told while it's still going. If it's the world, whoever runs the program notices and stops it.
 
 **Children**
 
 - **Which goes first, a nursery's own `defer`s or its children?** The children. So what a nursery puts out stays out for as long as they might need it.
 - **What if a child fails?** Its siblings are stopped, and the nursery fails with what went wrong once they've all gone.
-- **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent can't put away until the nursery's done. What a child puts out, it puts away itself.
+- **What can a child do with its parent's things?** It takes over what it deals with, and the parent can't touch that again. It can use the rest, which the parent gets back when the child's been awaited or the nursery's done. What a child puts out, it puts away itself.
 - **What does a stopped child give?** Nothing. Waiting for it is fine, as `cancel_catch` and `cancel_loop` do, and using what it gave goes wrong: "This child was stopped, so there's nothing for it to give."
 - **What does a `race` stop?** The children that are in it. In `[[a] all, sleep(10)] race` that's only the waiting for `a`, so `a` goes on after it's lost.
+- **Can a child give what must be dealt with?** No. It could finish holding it just as everybody stopped listening. So a child can't end with a `sock accept await`, and neither `all` nor `race` can have a `sock accept` in it. Even where the parent is certainly waiting, it's refused.
+- **How do you give up on something, then?** `sock accept within(1000) await`. It's one wait that ends one way: the connection came and it's yours, or this went wrong and nobody picked up. Nothing that's being put away can be given up on.
+- **What does `all` do with what's being put away?** It's always started, and it always finishes, whatever goes wrong with the others and whenever the stop comes. `race` is the same.
 - **Whose light is it?** Nobody's. The check knows that the light's on, and not who put it on. So two children can both say `light on`, and the first to finish leaves the other in the dark.
 - **Can a child be sent to a nursery that's shut?** Not from a handler of the nursery's own, which is refused. A function that spawns might be called too late, so there it's something that can go wrong.
 
@@ -75,10 +78,19 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 - **When is an error thrown?** As soon as anything touches it: `?`, a `let`, a sum, or the next line. A block hands on its last value as it is, until that would leave a `nursery` or go past a `with error(e)`, and then it's thrown. So the last line is like any other: the children are stopped, and the handler hears.
 - **What can go wrong?** The check takes it that any word can, any sum that could overflow or be handed the wrong thing, any text that could get too big, any child, and any call to a function that comes back round to itself, which could go too deep. (One that calls something out of a list or a `let mut` might.)
 
+**Lending**
+
+- **Is there an `&`?** Not yet, because nothing has needed one. Whether something's used, used up or handed back can be seen from what's done with it. Three examples have something to say only with a mark (`borrow_read_write`, `borrow_write_read` and `borrow_write_write`, which lend a number that can change), and they're waiting for Max to say if there is one.
+- **What can a function mention?** Anything. It leans on what it mentions, so it's no use once that's gone, and it can go wherever that could go: a name, an argument, a result, or a child. It can put it away too, once. `closure_linear` says a function can't mention a file at all, and `closure_borrow` says it can. The second is what runs.
+- **Can it outlive what it leans on?** No. A function that needs a file can't leave the block that closes it, even if nobody would ever call it.
+- **Is something still lent after it's moved?** `let b = a` leaves `a` empty, so a function that mentions `a` is no use after that. A child that's using it can go on.
+- **When does a child give back what it borrowed?** When it's been awaited, whether that went well or not. But if you're stopped while you wait, the child might still be going, so a `with cancel()` that wants the file has to wait again: `with cancel() { defer { file close }; reading await }`. It's the wait on the child itself, or an `all` with it in, that counts. A function that remembers the child, or a `race`, doesn't.
+- **Who can use one thing at the same time?** Two children can both read a file, or both `accept` on a socket. Nobody else can `execute` on a transaction, or `handle-request` on a connection, while a child might be. Which words need to be alone is marked where the words are, in `words.rs`. Nothing else can meet: a stop or another child only gets in at a wait, so nobody finds a number or a list half changed.
+
 **What must be dealt with**
 
 - **What counts?** What a word puts out (`tap open`) until a word puts it away, and what a word gives (`matchbox strike`, `listen`) until something uses it up.
-- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either. That's the price of having no borrowing, which [comes next](#next-borrowing).
+- **Where can it go?** Into a name, a function's arguments, its result, or a child. Not into a list, a `let mut`, or a function that remembers it, where the check would lose sight of it. What's always there, like `tap`, is only looked after by name, so that can't go into a list or a `let mut` either. Nor can a function that mentions something to be dealt with, except that waits and children can go in a list that's on its way to `all` or `race`.
 - **Do files close themselves?** Not yet. The vision's File has `drop`, and the core has none, so it asks for `defer { file close }`.
 - **Can a file be closed before the `defer` that closes it?** No. The `defer` has said it will.
 - **Defer capture semantics**: a `defer` sees variables as they are when it runs. `defer_capture` says so and `many_defers` says otherwise.
@@ -102,15 +114,15 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 
 ## Phases
 
-### Next: borrowing
+### What lending leaves out
 
-The unticked lines of Phases 2 and 3: `&`, how long a borrow lasts, and capturing one. Until a callback, a list or a `race` can borrow a linear value, the core has to refuse it there, so honest programs don't start:
+Honest programs that the core still refuses, because what would let them start is a lot of machinery:
 
-- `rows each({ as row; tx execute(row) await })`: a callback that uses the transaction
-- `[sock accept, sleep(1000)] race await`: a connection, or giving up
-- `[tap close, fridge close] all await` in a `defer`: tidying two things at once
-- `file close` after the child that read the file has been awaited, and before the nursery ends
-- copying from one file to another through a function that opens each and hands it to a callback
+- a function in a list or a `let mut` that mentions something to be dealt with, like a table of handlers that all use one transaction
+- handing something to a function that came out of a list, since the check can't tell which it is
+- a pool: things to be dealt with, kept in a list
+- a function that calls itself with a new function each time, when that leans on something
+- a child that gives back a connection to a parent that's certainly waiting for it
 
 ### Phase 1: Basic Parsing & Interpretation
 - [x] Numbers, text with `{}` in it, identifiers (kebab-case), operators
@@ -135,14 +147,14 @@ The unticked lines of Phases 2 and 3: `&`, how long a borrow lasts, and capturin
 - [ ] Linear values in structs — dot access borrows, destructuring moves
 - [x] Linear values through functions (transfer, return)
 - [ ] Wildcard pattern `_` for discarding
-- [ ] Borrowing syntax (`&`) and semantics
-- [ ] Borrow lifetime tracking
+- [x] Lending, and how long it lasts
+- [ ] A mark for it (`&`), if there's to be one
 
 ### Phase 3: Closures
 - [x] Variable capture
 - [x] Mutable capture
 - [x] Linear capture restriction
-- [ ] Borrow capture
+- [x] Borrow capture
 
 ### Phase 4: Recursion
 - [x] Self-recursion

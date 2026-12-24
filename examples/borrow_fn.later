@@ -1,6 +1,6 @@
-# Function can borrow and return (borrow from input)
+# Function can return part of what it's given
 fn first(list) {
-    &list[0]
+    list.[0]
 }
 
 let nums = [42, 43, 44]

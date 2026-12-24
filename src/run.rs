@@ -26,7 +26,7 @@ const DEEPEST: usize = 50_000;
 pub enum Event {
     /// A word for the world, which has to answer `id`: at once, unless the word takes a moment.
     Say { id: u32, to: Option<Thing>, word: &'static Word, args: Vec<String>, taking: Option<u32> },
-    /// Never mind `id`. Don't answer it.
+    /// Never mind `id`. Don't do it, and don't answer it. So the world hears this before it does anything else.
     Forget { id: u32 },
     /// This task has got to this statement, or to a nursery's `}`, where it waits for its children.
     At { task: usize, span: Span },
@@ -61,6 +61,8 @@ enum State {
 enum For {
     World {
         id: u32,
+        /// The `sleep` that it has to come before.
+        limit: Option<(u32, i64)>,
         stoppable: bool,
         gives: Option<&'static str>,
         span: Span,
@@ -219,20 +221,20 @@ impl Machine {
         }
     }
 
-    /// If all that anyone's waiting for is each other, nobody will ever come, and they're told so.
+    /// If all that anyone's waiting for is each other, nobody will ever come, and one of them is told so. It's one that
+    /// waits for someone older. There always is one, and whoever waits for a child of their own is never told it's over
+    /// when it isn't.
     fn stuck(&mut self) -> bool {
         if self.tasks.values().any(|task| matches!(task.state, State::Waiting(For::World { .. } | For::Turn(_)))) {
             return false;
         }
-        let mut stuck = false;
-        for task in self.tasks.values_mut() {
-            if let State::Waiting(For::Task(_, span)) = task.state {
-                task.state =
-                    ready(Next::Give(Value::Err(failure(task, span, "Everyone here is waiting for each other."))));
-                stuck = true;
-            }
-        }
-        stuck
+        let told = self.tasks.iter_mut().find_map(|(id, task)| match &task.state {
+            State::Waiting(For::Task(handle, span)) if handle.id <= *id => Some((*span, task)),
+            _ => None,
+        });
+        let Some((span, task)) = told else { return false };
+        task.state = ready(Next::Give(Value::Err(failure(task, span, "Everyone here is waiting for each other."))));
+        true
     }
 
     fn take(&mut self, wanted: impl Fn(&State) -> bool) -> Option<(usize, Task)> {
@@ -257,10 +259,16 @@ impl Machine {
     /// The world has done what was asked, or couldn't.
     pub fn answer(&mut self, answered: u32, result: Result<(), String>) {
         let waiting = self.tasks.values_mut().find_map(|task| match task.state {
-            State::Waiting(For::World { id, gives, span, .. }) if id == answered => Some((task, gives, span)),
+            State::Waiting(For::World { id, limit, gives, span, .. }) => match limit {
+                _ if id == answered => Some((task, gives, span, limit.map(|(sleep, _)| sleep), None)),
+                Some((sleep, most)) if sleep == answered => Some((task, gives, span, Some(id), Some(most))),
+                _ => None,
+            },
             _ => None,
         });
-        if let Some((task, gives, span)) = waiting {
+        if let Some((task, gives, span, other, late)) = waiting {
+            self.events.extend(other.map(|id| Event::Forget { id }));
+            let result = late.map_or(result, |most| Err(format!("This took longer than {most}.")));
             let value = match (result, gives) {
                 (Ok(()), Some(kind)) => Value::Thing(Thing { kind, id: answered }),
                 (Ok(()), None) => Value::Nil,
@@ -322,8 +330,9 @@ impl Machine {
             .collect();
         for id in caught {
             let task = self.tasks.get_mut(&id).expect("it was found just now");
-            if let State::Waiting(For::World { id, .. }) = task.state {
+            if let State::Waiting(For::World { id, limit, .. }) = task.state {
                 self.events.push(Event::Forget { id });
+                self.events.extend(limit.map(|(id, _)| Event::Forget { id }));
             }
             task.state = State::Ready(Next::Leave(Exit::Stopped));
         }
@@ -790,19 +799,14 @@ impl Machine {
     }
 
     fn wait(&mut self, task: &mut Task, value: &Value, span: Span) -> State {
-        let stopping = self.stopping(task);
+        // What puts something away is started, and finishes, whether or not there's been a stop.
+        let stopping = !puts_away(value) && self.stopping(task);
         match value {
+            Value::Wait(_) | Value::Task(_) if stopping => ready(Next::Leave(Exit::Stopped)),
             Value::Wait(wait) => match &**wait {
-                // Once something is being put away, it's put away.
-                Wait::World { word, to, args, span } => {
-                    let stoppable = word.leaves != Leaves::Away;
-                    if stoppable && stopping {
-                        ready(Next::Leave(Exit::Stopped))
-                    } else {
-                        self.say(task, word, *to, args, *span, stoppable)
-                    }
+                Wait::World { word, to, args, within, span } => {
+                    self.say(task, word, *to, args, *span, !puts_away(value), *within)
                 }
-                Wait::All(_) | Wait::Race(_) if stopping => ready(Next::Leave(Exit::Stopped)),
                 Wait::All(list) if list.items.is_empty() => ready(Next::Give(Value::List(list.clone()))),
                 Wait::Race(list) if list.items.is_empty() => fail(task, span, "Nobody's in this race."),
                 Wait::All(list) => self.together(task, &list.items, false, span),
@@ -811,7 +815,6 @@ impl Machine {
             Value::Task(handle) => {
                 let end = handle.end.borrow().clone();
                 match end {
-                    _ if stopping => ready(Next::Leave(Exit::Stopped)),
                     Some(end) => after(task, span, &end),
                     None => State::Waiting(For::Task(handle.clone(), span)),
                 }
@@ -850,6 +853,7 @@ impl Machine {
         args: &[Value],
         span: Span,
         stoppable: bool,
+        within: Option<i64>,
     ) -> State {
         let restless = |arg: &&Value| word.name == "sleep" && !matches!(arg, Value::Int(0..));
         let said = match args.iter().find(restless) {
@@ -868,7 +872,19 @@ impl Machine {
             _ => None,
         });
         self.events.push(Event::Say { id, to, word, args: said, taking });
-        State::Waiting(For::World { id, stoppable, gives: word.gives, span })
+        let limit = within.map(|most| {
+            self.asked += 1;
+            let sleep = words::find("", "sleep").expect("it's there");
+            self.events.push(Event::Say {
+                id: self.asked,
+                to: None,
+                word: sleep,
+                args: vec![most.to_string()],
+                taking: None,
+            });
+            (self.asked, most)
+        });
+        State::Waiting(For::World { id, limit, stoppable, gives: word.gives, span })
     }
 
     fn apply(&mut self, task: &mut Task, to: Value, mut args: Vec<Value>, span: Span) -> State {
@@ -920,9 +936,9 @@ impl Machine {
                     return fail(task, span, help);
                 }
                 if word.waits {
-                    ready(Next::Give(Value::Wait(Rc::new(Wait::World { word, to, args, span }))))
+                    ready(Next::Give(Value::Wait(Rc::new(Wait::World { word, to, args, within: None, span }))))
                 } else {
-                    self.say(task, word, to, &args, span, false)
+                    self.say(task, word, to, &args, span, false, None)
                 }
             }
             other => fail(task, span, format!("I can't use {} as a function.", other.sort())),
@@ -1013,6 +1029,16 @@ fn after(task: &Task, span: Span, end: &End) -> State {
     }))
 }
 
+fn puts_away(value: &Value) -> bool {
+    match value {
+        Value::Wait(wait) => match &**wait {
+            Wait::World { word, .. } => word.leaves == Leaves::Away,
+            Wait::All(list) | Wait::Race(list) => list.items.iter().any(puts_away),
+        },
+        _ => false,
+    }
+}
+
 enum Built {
     Value(Value),
     Throw(Rc<Failure>),
@@ -1043,6 +1069,20 @@ fn built_in(name: &str, args: &mut Vec<Value>) -> Result<Built, String> {
         ("to-string", [value]) => Value::Text(written([value])?.into()),
         ("all", [Value::List(list)]) => Value::Wait(Rc::new(Wait::All(list.clone()))),
         ("race", [Value::List(list)]) => Value::Wait(Rc::new(Wait::Race(list.clone()))),
+        ("within", [Value::Wait(wait), Value::Int(most @ 0..)]) => {
+            let mut wait = Wait::clone(wait);
+            match &mut wait {
+                Wait::World { word, within, .. } if word.leaves != Leaves::Away => {
+                    *within = Some(within.map_or(*most, |before| before.min(*most)));
+                }
+                _ => {
+                    return Err(
+                        "I can only give up on a word that takes a moment, and doesn't put anything away.".into()
+                    );
+                }
+            }
+            Value::Wait(Rc::new(wait))
+        }
         ("cancel", [Value::Task(handle)]) => return Ok(Built::Cancel(handle.clone())),
         ("throw", [Value::Failure(failure)]) => return Ok(Built::Throw(failure.clone())),
         _ => {

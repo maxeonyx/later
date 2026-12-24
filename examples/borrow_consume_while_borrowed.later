@@ -1,6 +1,6 @@
 # ERROR: Cannot consume while borrowed
 
-let resource = create-resource()
-let borrowed = &resource
-resource | close  # Error: cannot consume while borrowed
-borrowed | inspect
+let resource = open("data.txt")
+let borrowed = { resource read await }
+resource close
+borrowed()  # Error: this still needs resource

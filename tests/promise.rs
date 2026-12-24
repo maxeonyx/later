@@ -42,6 +42,8 @@ struct Writer {
     names: usize,
     budget: usize,
     fns: Vec<(String, bool)>,
+    /// The functions in sight that lean on something.
+    lean: Vec<String>,
 }
 
 impl Writer {
@@ -60,6 +62,7 @@ impl Writer {
     }
 
     fn block(&mut self, around: Around, most: usize) {
+        let lean = self.lean.len();
         let mut held: Vec<String> = Vec::new();
         let mut out: Vec<&str> = Vec::new();
         for _ in 0..1 + self.dice.below(most) {
@@ -80,6 +83,7 @@ impl Writer {
                 self.line(around.depth, away(thing));
             }
         }
+        self.lean.truncate(lean);
     }
 
     fn inside(&mut self, around: Around, most: usize) {
@@ -119,10 +123,66 @@ impl Writer {
         }
     }
 
+    /// Something to lend, how to use it, and how to put it away.
+    fn lends(&mut self, depth: usize) -> (String, String, String) {
+        let name = self.name();
+        let (gets, uses, away) = [
+            ("open(\"x\")", "read await", "close"),
+            ("db begin-transaction", "execute(\"x\") await", "rollback await"),
+        ][self.dice.below(2)];
+        self.line(depth, &format!("let {name} = {gets}"));
+        (name.clone(), format!("{name} {uses}"), format!("{name} {away}"))
+    }
+
+    /// A child uses something, and once it's been waited for, whoever lent it puts it away.
+    fn gets_back(&mut self, around: Around) {
+        let Around { depth, .. } = around;
+        let (_, uses, away) = self.lends(depth);
+        let (reads, child, other) = (self.name(), self.name(), self.name());
+        // It might want it on its way out, too.
+        let uses = if self.dice.chance(50) { format!("defer {{ {uses} }}; sleep(1) await") } else { uses };
+        self.line(depth, &format!("let {reads} = {{ {uses} }}"));
+        let spawn = if self.dice.chance(50) { format!("lend({reads})") } else { format!("spawn {{ {uses} }}") };
+        self.line(depth, &format!("let {child} = {spawn}"));
+        let waited = match self.dice.below(8) {
+            // It's a different child, though it began in the same place.
+            0 => {
+                self.line(depth, &format!("{child} await"));
+                self.line(depth, &format!("let {other} = {spawn}"));
+                child
+            }
+            1 => {
+                self.line(depth, &format!("{child} await"));
+                self.line(depth, &format!("let {other} = {spawn}"));
+                other
+            }
+            2 => {
+                self.line(depth, &spawn);
+                child
+            }
+            3 => format!("[{child}, sleep(1)] all"),
+            _ => child,
+        };
+        self.line(depth, "(");
+        match self.dice.below(10) {
+            0 => {}
+            1 | 2 => self.line(depth + 1, &format!("with cancel() {{ {away} }}")),
+            _ => self.line(depth + 1, &format!("with cancel() {{ defer {{ {away} }}; {waited} await }}")),
+        }
+        if self.dice.chance(90) {
+            self.line(depth + 1, &format!("with error(e) {{ {away}; throw(e) }}"));
+        }
+        if self.dice.chance(90) {
+            self.line(depth + 1, &format!("{waited} await"));
+        }
+        self.line(depth + 1, &away);
+        self.line(depth, ")");
+    }
+
     fn statement(&mut self, around: Around, held: &mut Vec<String>, out: &mut Vec<&'static str>) {
         let Around { depth, .. } = around;
         let nested = depth < 5;
-        match self.dice.below(38) {
+        match self.dice.below(50) {
             0..=3 => {
                 let thing = ["tap", "fridge", "light"][self.dice.below(3)];
                 self.line(
@@ -196,6 +256,7 @@ impl Writer {
             }
             14 | 15 if nested => {
                 self.line(depth, "nursery {");
+                self.line(depth + 1, "fn lend(f) { spawn { f() } }");
                 self.block(Around { depth: depth + 1, in_nursery: true, its_own: true, ..around }, 4);
                 // The check takes it that a nursery has to wait, and that a child could go wrong.
                 self.line(depth + 1, "spawn { sleep(1) await }");
@@ -363,6 +424,88 @@ impl Writer {
                 self.line(depth, &format!("let {got} = {child} await"));
                 held.push(format!("{got} {away}"));
             }
+            // A function that leans on something, and perhaps one that puts it away.
+            37..=39 => {
+                let (_, uses, away) = self.lends(depth);
+                let (lean, done) = (self.name(), self.name());
+                self.line(depth, &format!("let {lean} = {{ {uses} }}"));
+                match self.dice.below(6) {
+                    0 | 1 => held.push(away),
+                    2 => {
+                        self.line(depth, &format!("fn {done}() {{ {away} }}"));
+                        self.line(depth, &format!("defer {{ {done}() }}"));
+                    }
+                    3 => {
+                        self.line(depth, &format!("let {done} = {{ {away} }}"));
+                        held.push(format!("{done}()"));
+                        if self.dice.chance(10) {
+                            self.lean.push(done);
+                        }
+                    }
+                    _ => self.line(depth, &format!("defer {{ {away} }}")),
+                }
+                self.lean.push(lean);
+            }
+            40..=43 if !self.lean.is_empty() => {
+                let which = self.dice.below(self.lean.len());
+                let lean = self.lean[which].clone();
+                let how = match self.dice.below(if around.in_nursery { 10 } else { 7 }) {
+                    0 => format!("[1, 2] each({{ {lean}() }})"),
+                    1 => format!("[1, 2] each({{ let again = {{ {lean}() }}; again() }})"),
+                    2 => format!("hand-on({lean})()"),
+                    3 => format!("use({lean})"),
+                    4 => format!("holding({{ {lean}() }})"),
+                    5 => format!("down(2, {lean})"),
+                    6 => format!("{lean}()"),
+                    7 => format!("lend({lean})"),
+                    8 => format!("spawn {{ sleep(1) await; {lean}() }}"),
+                    _ => format!("lend({lean}) await"),
+                };
+                self.line(depth, &how);
+            }
+            44 | 45 if around.in_nursery => self.gets_back(around),
+            // Two at once.
+            46 | 47 => {
+                let two = |dice: &mut Dice| {
+                    let one = ["tap close", "fridge close", "ring off", "sleep(1)"][dice.below(4)];
+                    let other = ["tap close", "fridge close", "sleep(200)"][dice.below(3)];
+                    let how = if dice.chance(70) { "all" } else { "race" };
+                    format!("[{one}, {other}] {how} await")
+                };
+                let two = two(&mut self.dice);
+                if self.dice.chance(70) {
+                    self.line(depth, &format!("defer {{ {two} }}"));
+                    self.line(depth, if self.dice.0 % 2 == 0 { "tap open" } else { "fridge open" });
+                } else {
+                    out.push("tap");
+                    self.line(depth, "tap open");
+                    self.line(depth, &two);
+                }
+            }
+            48 => {
+                let (_, uses, away) = self.lends(depth);
+                let (uses, away) = (uses.replace(" await", ""), away.replace(" await", ""));
+                let (one, other) = if self.dice.chance(70) { (&uses, "sleep(1)") } else { (&uses, &*uses) };
+                self.line(depth, &format!("[{one}, {other}] all await"));
+                if away.ends_with("back") && self.dice.chance(50) {
+                    self.line(depth, &format!("[{away}, sleep(1)] all await"));
+                } else {
+                    held.push(if away.ends_with("back") { format!("{away} await") } else { away });
+                }
+            }
+            // Giving up after a while, or just as it comes.
+            49 => {
+                let (socket, connection) = (self.name(), self.name());
+                let most = format!("{} * 300", self.knob(2));
+                self.line(depth, &format!("let {socket} = listen(\"x\")"));
+                self.line(depth, &format!("defer {{ {socket} shutdown await }}"));
+                self.line(depth, &format!("let {connection} = {socket} accept within({most}) await"));
+                if self.dice.chance(60) {
+                    self.line(depth, &format!("defer {{ {connection} close await }}"));
+                } else {
+                    held.push(format!("{connection} close await"));
+                }
+            }
             _ => self.line(depth, "sleep(1) await"),
         }
     }
@@ -381,7 +524,8 @@ fn away(thing: &str) -> &'static str {
 fn make_up(seed: u64) -> (String, Vec<usize>) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5eed);
     let budget = 3 + dice.below(12);
-    let mut writer = Writer { dice, text: String::new(), knobs: Vec::new(), names: 0, budget, fns: Vec::new() };
+    let mut writer =
+        Writer { dice, text: String::new(), knobs: Vec::new(), names: 0, budget, fns: Vec::new(), lean: Vec::new() };
     for _ in 0..writer.dice.below(3) {
         let name = format!("f{}", writer.fns.len());
         let takes = writer.dice.chance(40);
@@ -399,6 +543,14 @@ fn make_up(seed: u64) -> (String, Vec<usize>) {
         writer.block(Around { depth: 1, in_fn: true, ..Around::default() }, 3);
         writer.line(0, "}");
         writer.fns.push((name, takes));
+    }
+    for borrows in [
+        "fn use(f) { f() }",
+        "fn hand-on(f) { f }",
+        "fn down(n, f) { if n == 0 { return f() }; down(n - 1, f) }",
+        "fn holding(f) { let file = open(\"x\"); defer { file close }; f(); file read await }",
+    ] {
+        writer.line(0, borrows);
     }
     writer.block(Around::default(), 6);
     (writer.text, writer.knobs)

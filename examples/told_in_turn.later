@@ -1,0 +1,19 @@
+# A child waits for its parent, which waits for the child. The child's told first, so the file's still open for its `defer`
+let mut parent = nil
+nursery {
+    parent = spawn {
+        let file = open("data.txt")
+        nursery {
+            let child = spawn {
+                defer { file read await }
+                parent await
+            }
+            (
+                with cancel() { defer { file close }; child await }
+                with error(e) { file close; throw(e) }
+                child await
+                file close
+            )
+        }
+    }
+}

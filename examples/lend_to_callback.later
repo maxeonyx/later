@@ -1,0 +1,10 @@
+# A transaction, lent to a function that's called for each row
+let rows = ["Ana", "Ben", "Cat"]
+let tx = db begin-transaction
+(
+    with cancel() { tx rollback await }
+    with error(e) { tx rollback await; throw(e) }
+    rows each({ as row; tx execute(row) await ? })
+    tx commit await
+)
+"{rows len} rows"

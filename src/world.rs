@@ -46,7 +46,7 @@ pub struct World {
     breaks: BTreeSet<usize>,
     /// Things that wouldn't be put away.
     pub broken: BTreeSet<(&'static str, u32)>,
-    /// What was said to something that had already gone, by its place in `heard`.
+    /// What was said to something that had already gone, or was still busy, by its place in `heard`.
     pub late: Vec<usize>,
 }
 
@@ -64,9 +64,12 @@ impl World {
                     said += &format!("({})", args.join(", "));
                 }
                 self.heard.push((self.now, said));
-                self.asked.insert(id, (word, to));
                 // What's always there is number 0.
-                let mut late = to.is_some_and(|thing| thing.id > 0 && !self.out.contains_key(&(thing.kind, thing.id)));
+                let theirs = to.filter(|thing| thing.id > 0);
+                let mut late = theirs.is_some_and(|thing| !self.out.contains_key(&(thing.kind, thing.id)));
+                let busy = |(other, to): &(&Word, Option<Thing>)| theirs == *to && word.clashes(other);
+                late |= theirs.is_some() && self.asked.values().any(busy);
+                self.asked.insert(id, (word, to));
                 // A flame's used up as soon as it's put to something.
                 if let (Some(kind), Some(taken)) = (word.takes, taking) {
                     late |= self.out.remove(&(kind, taken)).is_none();
@@ -192,6 +195,6 @@ fn settle(machine: &mut Machine, world: &mut World) {
 /// What's left out, in the words that would put it away, and what was said too late.
 pub fn left(world: &World) -> Vec<String> {
     let out = world.out.keys().map(|(kind, _)| format!("nobody said {}", words::how_to_put_away(kind)));
-    let late = world.late.iter().map(|at| format!("`{}` was said too late", world.heard[*at].1));
+    let late = world.late.iter().map(|at| format!("`{}` was said when it couldn't be done", world.heard[*at].1));
     out.chain(late).collect()
 }

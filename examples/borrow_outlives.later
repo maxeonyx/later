@@ -1,6 +1,8 @@
 # Borrow cannot outlive borrowed value
 fn get-ref() {
-    let x = 42
-    &x  # Error: x goes out of scope
+    let file = open("test.txt")
+    defer { file close }
+    { file read await }  # Error: file goes out of scope
 }
 let ref = get-ref()
+ref()

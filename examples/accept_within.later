@@ -1,0 +1,11 @@
+# Three people call, and then it gives up. A connection that comes in time is always somebody's
+let sock = listen("0.0.0.0:80")
+defer { sock shutdown await }
+loop {
+    let connection = (
+        with error(e) { print(e); break }
+        sock accept within(1000) await
+    )
+    defer { connection close await }
+    connection handle-request await
+}
