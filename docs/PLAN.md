@@ -99,6 +99,7 @@ Each of these is the smallest answer that kept the vision's principles. They're 
 **Reading**
 
 - **`f(x, y)` and `x f(y)`**: the same. With as many values as names, each has its name; with one more, the first is the one that flows in.
+- **What can be called?** Whatever comes to a function, straight away: `(handlers.[0])()`, `handlers.[0]()` and `(f)(1)(2)`. The `(` has to touch what it calls, as it does after a name. Decided without Max.
 - **`as` for naming the implicit argument**: yes, `fn process { as x; x + 1 }`.
 - **Index**: `.[n]`, and a negative `n` counts from the end.
 - **`{ x }`**: a function, as in `[1, 2] map({ * 2 })`. `{ x: 1 }` reads as an object, and says they aren't built yet.

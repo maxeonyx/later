@@ -134,9 +134,17 @@ html:not([data-begun]) #page, html:not([data-read]) #program a { visibility: hid
 /* What's under your thumb */
 #side { width: 146px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 12px max(22px, env(safe-area-inset-bottom)) 0; gap: 16px; }
 #note { width: 100%; min-height: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 16px; color: #ff9c82; }
-#wrong { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; margin-top: 8px; }
+/* It fades out over its own padding, so only what's been cut off is dimmed. */
+#wrong {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 8px 0 24px;
+  margin-bottom: -8px;
+  mask: linear-gradient(#0000, #000 8px, #000 calc(100% - 24px), #0000 calc(100% - 8px));
+}
 #note code { font: inherit; color: #ffd2c4; }
-#note button { flex: none; align-self: start; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
+#note button { position: relative; flex: none; align-self: start; padding: 8px 0 0; color: #72819a; text-decoration: underline #72819a66; text-underline-offset: 3px; }
 #note button:hover { color: var(--lamp); }
 [data-running] #anyway { visibility: hidden; }
 

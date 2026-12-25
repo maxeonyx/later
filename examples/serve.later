@@ -28,10 +28,10 @@ fn answer(conn) {
     })
 }
 
-# Committed if that went well, and rolled back if it went wrong or was stopped
+# Committed if that went well, and rolled back if it went wrong. There's no `with cancel()`, because it's only used in a
+# `defer`, where a stop can't get in. Use it anywhere else and you'll be asked for one
 fn transaction(use) {
     let tx = db begin-transaction
-    with cancel() { tx rollback await }
     with error(e) {
         tx rollback await
         throw(e)
